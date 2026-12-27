@@ -54,6 +54,7 @@ public static class TbInput {
         IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
     [DllImport("user32")] static extern bool DestroyWindow(IntPtr hwnd);
     [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32")] static extern IntPtr SendMessageW(IntPtr hwnd, uint message, UIntPtr wparam, IntPtr lparam);
     [DllImport("user32")] static extern bool PeekMessageW(out Msg msg, IntPtr hwnd, uint min, uint max, uint remove);
     [DllImport("user32")] static extern IntPtr DispatchMessageW(ref Msg msg);
     [DllImport("user32")] static extern bool GetPointerInfo(uint id, out Pointer info);
@@ -90,14 +91,21 @@ public static class TbInput {
     static string ObserveNative(string kind, int seconds) {
         int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
         IntPtr zero = IntPtr.Zero;
+        const uint SS_NOTIFY = 0x0100; // STATIC otherwise returns HTTRANSPARENT.
         IntPtr window = CreateWindowEx(8, "STATIC", "TB371FC " + kind + " - F8, left click or tap",
-            0x90000001, 0, 0, width, height, zero, zero, zero, zero);
+            0x90000001 | SS_NOTIFY, 0, 0, width, height, zero, zero, zero, zero);
         if (window == zero) throw new InvalidOperationException("Interactive desktop required");
         var devices = new RawDevice[] { new RawDevice { page=1, usage=(ushort)(kind=="Keyboard" ? 6 : 2), target=window } };
         uint bytes = (uint)Marshal.SizeOf(typeof(RawDevice));
         bool registered = false;
         try {
             SetForegroundWindow(window);
+            if (kind == "Touch") {
+                const uint WM_NCHITTEST = 0x84;
+                IntPtr center = new IntPtr(((height / 2) << 16) | (width / 2));
+                if (SendMessageW(window, WM_NCHITTEST, UIntPtr.Zero, center).ToInt64() != 1) // HTCLIENT
+                    throw new InvalidOperationException("Touch window does not accept client input");
+            }
             if (kind == "Keyboard" || kind == "Mouse") {
                 registered = RegisterRawInputDevices(devices, 1, bytes);
                 if (!registered) throw new InvalidOperationException("Raw input registration failed");
