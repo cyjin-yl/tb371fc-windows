@@ -89,7 +89,9 @@ def observe(mon, out, seconds, transport, media):
                 raise ValueError(f'wrong file permissions: {name}')
     mon.call('cont')
     start = time.monotonic()
-    for mark in sorted({1, min(seconds, 5), seconds}):
+    marks = {1, min(seconds, 5), seconds}
+    marks.update(t for t in (45, 180, 240, 270, 300, 360, 420, 480, 540) if t < seconds)
+    for mark in sorted(marks):
         time.sleep(max(0, start + mark - time.monotonic()))
         status = mon.call('query-status')['status']
         if status not in ('running', 'shutdown'):
@@ -102,10 +104,10 @@ def observe(mon, out, seconds, transport, media):
                 raise ValueError('unexpected TB371FC frame format')
             if frame.readline().strip() != b'255' or path.stat().st_size - frame.tell() != 2944 * 1840 * 3:
                 raise ValueError('incomplete TB371FC frame')
+        if transport != 'ramdisk' and (mark >= 45 or mark == seconds or status == 'shutdown'):
+            mon.call('query-blockstats')
         if status == 'shutdown':
             break
-    if transport != 'ramdisk':
-        mon.call('query-blockstats')
     mon.call('quit')
 
 
@@ -119,7 +121,16 @@ def capture(args, report):
     if args.media.stat().st_size % (4096 if ufs else 512):
         raise ValueError('media size must be a whole number of sectors')
     machine = MACHINE + (',sdcc2-reference=on' if args.transport in ('sd', 'synthetic') else '')
-    cmd = [str(args.qemu.resolve()), '-M', machine, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
+    cmd = [str(args.qemu.resolve())]
+    if args.file_ram:
+        # QEMU creates and unlinks its temporary RAM file inside the private run directory.
+        ram = out / 'guest-ram'
+        ram.mkdir(mode=0o700)
+        cmd += ['-object', json.dumps({'qom-type': 'memory-backend-file', 'id': 'labram',
+                                       'size': 8192 * 1024 * 1024, 'mem-path': str(ram),
+                                       'share': True, 'discard-data': True})]
+        machine += ',memory-backend=labram'
+    cmd += ['-M', machine, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
            '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot', '-no-shutdown',
            '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
            '-kernel', str(args.firmware.resolve())]
@@ -171,6 +182,8 @@ def main():
     parser.add_argument('--media-sha256', required=True)
     parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd', 'synthetic'), required=True,
                         help='read-only initrd, UFS or SD, or storage/media.py SD + six LUNs (LUN 0 writable)')
+    parser.add_argument('--file-ram', action='store_true',
+                        help='use a temporary 8 GiB RAM file on private storage under --out')
     parser.add_argument('--seconds', type=int, default=10,
                         help='wall-clock observation interval, 1 to 3600 (default 10)')
     args = parser.parse_args()
