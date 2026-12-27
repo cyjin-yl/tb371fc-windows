@@ -83,7 +83,7 @@ class Policy:
             return Limits("full voltage creep")
         if contract_mv != 5000 or contract_ma < 50:
             return Limits("no qualified 5 V input")
+        icl_ma = min(3000, contract_ma // 50 * 50)
         if self.terminated or gauge.flags & 0x200 or gauge.soc == 100:
-            return Limits("full", suspend=False)
-        return Limits("charging allowed", 3000 - 500 * self.steps,
-                      min(3000, contract_ma // 50 * 50), False)
+            return Limits("full", icl_ma=icl_ma, suspend=False)
+        return Limits("charging allowed", 3000 - 500 * self.steps, icl_ma, False)

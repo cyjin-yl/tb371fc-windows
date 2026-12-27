@@ -61,4 +61,5 @@ class PolicyTest(unittest.TestCase):
                        dict(battery=False), dict(skin_mv=0)):
             self.assertTrue(Policy().update(0, self.g, replace(self.c, **fields), 5000, 3000).suspend)
         for fields in (dict(flags=0x200), dict(soc=100)):
-            self.assertEqual(Policy().update(0, replace(self.g, **fields), self.c, 5000, 3000).fcc_ma, 0)
+            full = Policy().update(0, replace(self.g, **fields), self.c, 5000, 1499)
+            self.assertEqual((full.fcc_ma, full.icl_ma, full.suspend), (0, 1450, False))

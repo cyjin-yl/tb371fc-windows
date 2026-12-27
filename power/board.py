@@ -71,6 +71,7 @@ def apply_limits(r, limits):
     if enable:
         write_checked(r, CHGR, 0x70, 80)  # 3600 + 80 * 10 mV
         write_checked(r, CHGR, 0x61, limits.fcc_ma // 50)
+    if not limits.suspend:
         write_checked(r, USBIN, 0x70, limits.icl_ma // 50)
     write_checked(r, USBIN, 0x40, int(limits.suspend), 1)
     if enable:

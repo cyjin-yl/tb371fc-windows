@@ -59,10 +59,12 @@ class BoardTest(unittest.TestCase):
                 controller.sample(5000, 3000)
                 r.command(f"set_irq_in {PMIC} charge-terminated 0 1")
                 self.assertEqual(r.rb(CHGR, 6), 5)
-                for _ in range(2):
-                    controller.sample(5000, 3000)
+                for contract in (1500, 1499):
+                    controller.sample(5000, contract)
                     self.assertEqual(r.rb(CHGR, 0x42), 0)
                     self.assertEqual(r.rb(USBIN, 0x40), suspend)
+                    if not suspend:
+                        self.assertEqual(r.rb(USBIN, 0x70), contract // 50)
 
     def test_thermal_steps(self):
         with board(skin=9000) as (r, controller):
