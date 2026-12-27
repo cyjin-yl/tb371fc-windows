@@ -14,17 +14,7 @@ __asm__(".section .text.start,\"ax\"\n"
         "b 2b\n"
         ".previous\n");
 
-static uint32_t read32(uint32_t address)
-{
-    __asm__ volatile("dsb sy" ::: "memory");
-    return *(volatile uint32_t *)(uintptr_t)address;
-}
-
-static void write32(uint32_t address, uint32_t value)
-{
-    *(volatile uint32_t *)(uintptr_t)address = value;
-    __asm__ volatile("dsb sy" ::: "memory");
-}
+#include "mmio.h"
 
 static uint64_t counter(void)
 {
