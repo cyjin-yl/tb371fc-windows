@@ -93,8 +93,11 @@ class BatteryTable(unittest.TestCase):
                 self.assertEqual(integers(text, "BAT0._BST"), [state, rate, 15400, 4000])
                 self.assertEqual(integers(text, "AC0._PSR"), [1])
                 info = integers(text, "BAT0._BIX")
-                self.assertEqual(info[:6], [0, 0, 38500, 30800, 1, 3850])
-                self.assertEqual(info[10], 27)
+                self.assertEqual(info[:8], [0, 0, 38500, 30800, 1, 3850, 3850, 1540])
+                cycles, accuracy, *timing, gran1, gran2 = info[8:]
+                self.assertEqual((cycles, accuracy), (27, 100000))
+                self.assertEqual(timing, [0xffffffff] * 4)
+                self.assertEqual((gran1, gran2), (4, 4))
                 for value in ("0x80", "0x81"):
                     self.assertRegex(text, rf"Notify on \[BAT0\].*Value {value}")
 

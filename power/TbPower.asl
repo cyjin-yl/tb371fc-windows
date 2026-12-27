@@ -94,8 +94,12 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
             // Fixed nominal voltage for the synthetic pack, never its live mV.
             Name (NOMV, 3850)
             Name (INFO, Package (20) {
-                0, 0, 0, 0, 1, 3850, 0, 0, 4, 4, 0, 100000,
+                0, 0, 0, 0, 1, 3850, 0, 0,
+                // Cycle count, accuracy, sampling and averaging times,
+                // then both capacity granularities in mWh (ACPI 10.2.2.3).
+                0xFFFFFFFF, 100000,
                 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+                4, 4,
                 "MM8013C06", "QEMU-TB371FC", "LION", "QEMU"
             })
             Name (STAT, Package (4) {0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF})
@@ -143,13 +147,13 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
                 ElseIf (Arg1) { Local3 = 2 }
                 Local4 = (Arg1 * Arg0) / 1000
                 If (!GOOD || DerefOf (INFO [2]) != Local0 ||
-                    DerefOf (INFO [3]) != Local1 || DerefOf (INFO [10]) != Arg5)
+                    DerefOf (INFO [3]) != Local1 || DerefOf (INFO [8]) != Arg5)
                 {
                     INFO [2] = Local0
                     INFO [3] = Local1
                     INFO [6] = Local0 / 10
                     INFO [7] = Local0 / 25
-                    INFO [10] = Arg5
+                    INFO [8] = Arg5
                     Notify (BAT0, 0x81)
                 }
                 If (Local2 <= DerefOf (INFO [7])) { Local3 |= 4 }
