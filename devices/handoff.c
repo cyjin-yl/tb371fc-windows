@@ -1,6 +1,12 @@
 /* Standalone application for the TB371FC QEMU firmware lab only. */
 #include <Uefi.h>
 #include <Guid/SmBios.h>
+#include <Guid/Acpi.h>
+#include <IndustryStandard/Acpi64.h>
+#include <Protocol/AcpiTable.h>
+#include <Protocol/DevicePath.h>
+#include <Protocol/DevicePathUtilities.h>
+#include <Protocol/LoadedImage.h>
 #include <IndustryStandard/SmBios.h>
 #include "usb_host.h"
 #include "mmio.h"
@@ -78,7 +84,7 @@ static void delay_us(uint32_t us)
 static int connected(const struct tb_usb_io *io)
 {
     uint32_t port = tb_usb2_port(io);
-    if (!port || (read32(USB + 0xc110) & 0x3000) != 0x1000 ||
+    if (port != 2 || (read32(USB + 0xc110) & 0x3000) != 0x1000 ||
         (read32(USB) & 255) != 0x40 || (read32(USB + 0x40) & 3) ||
         (read32(USB + 0x44) & 0x1805) != 1)
         return -1;
@@ -86,6 +92,55 @@ static int connected(const struct tb_usb_io *io)
     if (!(state & (1u << 9)))
         return -1;
     return state & 1;
+}
+
+/* Require the compiled table in the current XSDT, including its AML. */
+static uint8_t ssdt[] = {
+#include "Xhc0.inc"
+};
+
+static int checksum(const void *data, UINTN size)
+{
+    const uint8_t *bytes = data;
+    uint8_t sum = 0;
+    for (UINTN i = 0; i < size; ++i)
+        sum += bytes[i];
+    return sum == 0;
+}
+
+/* Reacquire the configuration table on every call. InstallAcpiTable can
+ * replace the RSDP and move the XSDT. Entries begin at unaligned offset 36. */
+static int table_count(EFI_SYSTEM_TABLE *st)
+{
+    static const EFI_GUID guid = EFI_ACPI_TABLE_GUID;
+    const EFI_ACPI_6_4_ROOT_SYSTEM_DESCRIPTION_POINTER *root = NULL;
+    for (UINTN i = 0; i < st->NumberOfTableEntries; ++i) {
+        EFI_CONFIGURATION_TABLE *t = st->ConfigurationTable + i;
+        if (equal(&guid, &t->VendorGuid, sizeof guid))
+            root = t->VendorTable;
+    }
+    if (!root || root->Signature != SIGNATURE_64('R','S','D',' ','P','T','R',' ') ||
+        root->Revision != 2 || root->Length != sizeof *root || !root->XsdtAddress ||
+        !checksum(root, 20) || !checksum(root, sizeof *root))
+        return -1;
+    const EFI_ACPI_DESCRIPTION_HEADER *xsdt = (const void *)(uintptr_t)root->XsdtAddress;
+    if (xsdt->Signature != SIGNATURE_32('X','S','D','T') || xsdt->Length < sizeof *xsdt ||
+        xsdt->Length > SIZE_64KB || (xsdt->Length - sizeof *xsdt) % 8 || !checksum(xsdt, xsdt->Length))
+        return -1;
+    int count = 0;
+    for (UINTN off = sizeof *xsdt; off < xsdt->Length; off += 8) {
+        uint64_t address;
+        __builtin_memcpy(&address, (const uint8_t *)xsdt + off, sizeof address);
+        const EFI_ACPI_DESCRIPTION_HEADER *h = (const void *)(uintptr_t)address;
+        if (!h || h->Length < sizeof *h)
+            return -1;
+        if (h->Signature != SIGNATURE_32('S','S','D','T') || !equal(&h->OemTableId, "TB37XHC0", 8))
+            continue;
+        if (h->Length != sizeof ssdt || !equal(h, ssdt, sizeof ssdt))
+            return -1;
+        ++count;
+    }
+    return count;
 }
 
 static EFI_STATUS leave(EFI_HANDLE image)
@@ -112,27 +167,95 @@ static EFI_STATUS leave(EFI_HANDLE image)
     return status;
 }
 
-EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+/* Use the firmware's image loader and the same volume as this application.
+ * Do not search other volumes, read executable bytes or override load policy. */
+static EFI_STATUS start_next(EFI_HANDLE image)
+{
+    EFI_GUID loaded_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_GUID path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    EFI_GUID utils_guid = EFI_DEVICE_PATH_UTILITIES_PROTOCOL_GUID;
+    EFI_LOADED_IMAGE_PROTOCOL *parent;
+    EFI_DEVICE_PATH_PROTOCOL *volume;
+    EFI_DEVICE_PATH_UTILITIES_PROTOCOL *utils;
+    EFI_STATUS status = bs->HandleProtocol(image, &loaded_guid, (VOID **)&parent);
+    if (EFI_ERROR(status))
+        return status;
+    status = bs->HandleProtocol(parent->DeviceHandle, &path_guid, (VOID **)&volume);
+    if (EFI_ERROR(status))
+        return status;
+    status = bs->LocateProtocol(&utils_guid, NULL, (VOID **)&utils);
+    if (EFI_ERROR(status))
+        return status;
+    static const CHAR16 name[] = L"\\EFI\\TB371FC\\NEXT.EFI";
+    UINT16 length = sizeof(EFI_DEVICE_PATH_PROTOCOL) + sizeof name;
+    EFI_DEVICE_PATH_PROTOCOL *file = utils->CreateDeviceNode(MEDIA_DEVICE_PATH, MEDIA_FILEPATH_DP, length);
+    if (!file)
+        return EFI_OUT_OF_RESOURCES;
+    __builtin_memcpy(file + 1, name, sizeof name);
+    EFI_DEVICE_PATH_PROTOCOL *path = utils->AppendDeviceNode(volume, file);
+    bs->FreePool(file);
+    if (!path)
+        return EFI_OUT_OF_RESOURCES;
+    EFI_HANDLE child;
+    status = bs->LoadImage(FALSE, image, path, NULL, 0, &child);
+    bs->FreePool(path);
+    if (status != EFI_SUCCESS)
+        return status;
+    return bs->StartImage(child, NULL, NULL);
+}
+
+static void shutdown(EFI_SYSTEM_TABLE *st, EFI_STATUS status)
+{
+    st->RuntimeServices->ResetSystem(EfiResetShutdown, status, 0, NULL);
+    for (;;)
+        __asm__ volatile("wfi");
+}
+
+EFI_STATUS EFIAPI UsbLoader(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+{
+    if (!board(st))
+        return EFI_UNSUPPORTED;
+    bs = st->BootServices;
+    EFI_GUID guid = EFI_ACPI_TABLE_PROTOCOL_GUID;
+    EFI_ACPI_TABLE_PROTOCOL *acpi;
+    UINTN key;
+    const struct tb_usb_io io = { read32, write32, delay_us };
+    if (table_count(st) == 0 && checksum(ssdt, sizeof ssdt) &&
+        bs->LocateProtocol(&guid, NULL, (VOID **)&acpi) == EFI_SUCCESS &&
+        tb_usb_host_init(&io) == TB_USB_READY && connected(&io) >= 0 &&
+        acpi->InstallAcpiTable(acpi, ssdt, sizeof ssdt, &key) == EFI_SUCCESS &&
+        table_count(st) == 1) {
+        log_uart("TB-USB XHC0 published\r\n");
+        start_next(image);
+        log_uart("TB-USB next image failed or returned\r\n");
+    } else {
+        log_uart("TB-USB publication failed\r\n");
+    }
+    shutdown(st, EFI_DEVICE_ERROR);
+    return EFI_DEVICE_ERROR;
+}
+
+/* Independent image. Never initialize the controller or install tables here. */
+EFI_STATUS EFIAPI UsbProbe(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     if (!board(st))
         return EFI_UNSUPPORTED;
     bs = st->BootServices;
     const struct tb_usb_io io = { read32, write32, delay_us };
-    EFI_STATUS status = EFI_DEVICE_ERROR;
-    if (tb_usb_host_init(&io) == TB_USB_READY) {
-        int present = connected(&io);
-        if (present >= 0) {
-            log_uart("TB-USB halted before exit\r\n");
-            if (leave(image) == EFI_SUCCESS && connected(&io) == present) {
-                log_uart(present ? "TB-USB connected after exit\r\n" :
-                                   "TB-USB empty after exit\r\n");
-                status = EFI_SUCCESS;
-            }
+    if (table_count(st) != 1) {
+        log_uart("TB-USB missing or invalid XHC0\r\n");
+        shutdown(st, EFI_NOT_FOUND);
+    }
+    int present = connected(&io);
+    if (present >= 0) {
+        log_uart("TB-USB halted before exit\r\n");
+        if (leave(image) == EFI_SUCCESS && table_count(st) == 1 && connected(&io) == present) {
+            log_uart(present ? "TB-USB connected after exit\r\n" :
+                               "TB-USB empty after exit\r\n");
+            shutdown(st, EFI_SUCCESS);
         }
     }
-    if (status != EFI_SUCCESS)
-        log_uart("TB-USB failed\r\n");
-    st->RuntimeServices->ResetSystem(EfiResetShutdown, status, 0, NULL);
-    for (;;)
-        __asm__ volatile("wfi");
+    log_uart("TB-USB failed\r\n");
+    shutdown(st, EFI_DEVICE_ERROR);
+    return EFI_DEVICE_ERROR;
 }
