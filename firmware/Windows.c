@@ -9,6 +9,8 @@
 #include <Protocol/AcpiTable.h>
 #include <Protocol/Smbios.h>
 
+EFI_STATUS InstallUfs (EFI_ACPI_TABLE_PROTOCOL *Acpi);
+
 STATIC UINT8 Dsdt[] = {
 #include "Dsdt.inc"
 };
@@ -122,7 +124,7 @@ STATIC
 EFI_STATUS
 InstallSmbios (EFI_SMBIOS_PROTOCOL *Smbios)
 {
-  RECORD (Bios, 0, "EDK II\0tb371fc-min\012/27/2026\0",
+  RECORD (Bios, 0, "EDK II\0" "tb371fc-min\0" "12/27/2026\0",
           .Vendor = 1, .BiosVersion = 2, .BiosReleaseDate = 3, .BiosSize = 111,
           .BIOSCharacteristicsExtensionBytes = { 0, BIT3 | BIT4 },
           .EmbeddedControllerFirmwareMajorRelease = 0xff,
@@ -179,6 +181,10 @@ InstallWindowsTables (VOID)
     return Status;
   }
   Status = InstallAcpi (Acpi);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = InstallUfs (Acpi);
   if (EFI_ERROR (Status)) {
     return Status;
   }

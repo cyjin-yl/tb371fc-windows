@@ -54,6 +54,11 @@ CheckAcpi (VOID)
     Table = (VOID *)(UINTN)ReadUnaligned64 ((UINT64 *)((UINT8 *)Xsdt + Offset));
     CHECK (Valid (Table));
     switch (Table->Signature) {
+      case SIGNATURE_32 ('S','S','D','T'):
+        if (CompareMem (&Table->OemTableId, "TB37UFS0", 8) == 0) {
+          DEBUG ((DEBUG_ERROR, "TB-PROBE UFS0 SSDT checksum verified\n"));
+        }
+        break;
       case SIGNATURE_32 ('F','A','C','P'):
         Fadt = (VOID *)Table;
         CHECK ((Table->Length == sizeof (*Fadt)) && (Fadt->Flags & BIT20) && (Fadt->ArmBootArch == 1));
@@ -114,6 +119,15 @@ CheckSmbios (VOID)
     if (Header->Type < 32) {
       Found |= 1U << Header->Type;
     }
+    if (Header->Type == 0) {
+      STATIC CONST CHAR8 Strings[] = "EDK II\0" "tb371fc-min\0" "12/27/2026\0";
+      SMBIOS_TABLE_TYPE0 *Bios = (VOID *)Header;
+
+      CHECK ((Header->Length >= sizeof (*Bios)) && (Bios->Vendor == 1) &&
+             (Bios->BiosVersion == 2) && (Bios->BiosReleaseDate == 3));
+      // Include both trailing NULs. A numeric date must not extend an escape.
+      CHECK ((End - Ptr >= (INTN)sizeof (Strings)) && (CompareMem (Ptr, Strings, sizeof (Strings)) == 0));
+    }
     if (Header->Type == 1) {
       CHECK ((End - Ptr >= 15) && (CompareMem (Ptr, "Lenovo\0TB371FC\0", 15) == 0));
     }
@@ -143,6 +157,7 @@ UefiMain (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
 
   CHECK (!EFI_ERROR (CheckAcpi ()));
   CHECK (!EFI_ERROR (CheckSmbios ()));
+  UART ("TB-PROBE SMBIOS type 0: EDK II / tb371fc-min / 12/27/2026 verified\r\n");
   CHECK (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)));
   Info = Gop->Mode->Info;
   CHECK ((Info->HorizontalResolution == 2944) && (Info->VerticalResolution == 1840) &&

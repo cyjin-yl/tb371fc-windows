@@ -41,7 +41,7 @@ source_tree openssl/openssl 129058165d195e43a0ad10111b0c2e29bdf65980 \
 uefi=$work/mainline/uefi
 min=$work/msm/Platform/Lenovo/sm8250/tb371fc-min
 # Apply patches outside any enclosing checkout, then use the upstream build cache convention.
-for patch in "$uefi"/edk2-patches/*.patch; do
+for patch in "$uefi"/edk2-patches/*.patch "$here/sdcc2.patch"; do
     patch --batch --fuzz=0 -d "$work/edk2" -p1 < "$patch"
 done
 for patch in "$uefi"/*.patch "$here/windows.patch"; do
@@ -50,9 +50,28 @@ done
 touch "$work/edk2/.patched" "$work/msm/.patched"
 mkdir "$min/Probe"
 cp "$here/Probe.c" "$here/Probe.inf" "$min/Probe/"
-cp "$here/Windows.c" "$min/BootManagerLib/"
-iasl -we -p "$work/Dsdt" "$here/Dsdt.asl"
-od -An -v -tu1 "$work/Dsdt.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/Dsdt.inc"
+cp "$here/Windows.c" "$here/Ufs.c" "$min/BootManagerLib/"
+for table in Dsdt Ufs; do
+    iasl -we -p "$work/$table" "$here/$table.asl"
+    od -An -v -tu1 "$work/$table.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/$table.inc"
+done
+
+# Extract only the documented base programming values for the pinned QMP model.
+# This JSON is a public register inventory, not a firmware blob or a dump.
+qrev=8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca
+regs=$cache/ufs-qmp-$qrev.json
+if [[ ! -f $regs ]]; then
+    curl -fsSL --retry 2 "https://raw.githubusercontent.com/cyjin-yl/qemu-tb371fc/$qrev/tb371fc/docs/ufs-qmp-registers.json" -o "$work/ufs-qmp.json"
+    mv "$work/ufs-qmp.json" "$regs"
+fi
+echo "274142ee69586bd1ffa07c2a7dc24e4a378db9871886c508423484bfdb045939  $regs" | sha256sum -c -
+python3 -c '
+import json, sys
+with open(sys.argv[1]) as source:
+    for reg in json.load(source)["registers"]:
+        if reg["required"]:
+            print("  { %#x, %#x }," % (reg["offset"], reg["documented_driver_values"][0]))
+' "$regs" > "$min/BootManagerLib/Qmp.inc"
 export WORK=$work
 bash "$uefi/build.sh" build --qemu
 bash "$uefi/build.sh" disk "$work/Build/tb371fc-min/DEBUG_GCC5/AARCH64/TbHandoff.efi" "$work/out/probe.fat"
