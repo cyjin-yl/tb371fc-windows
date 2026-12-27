@@ -5,6 +5,23 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+void __real_AcpiDbGenerateInterrupt(char *gsiv);
+
+/* The debugger supplies the OS dispatch step only. Wait for the external
+ * pin transition and a verified pending GIC interrupt before dispatch. */
+void __wrap_AcpiDbGenerateInterrupt(char *gsiv)
+{
+    const char *fd_text = getenv("TB_QTEST_FD");
+    int fd = fd_text ? atoi(fd_text) : -1;
+    char ready;
+
+    if (fd < 0 || dprintf(fd, "interrupt %s\n", gsiv) < 0 ||
+        read(fd, &ready, 1) != 1 || ready != 1) {
+        exit(EXIT_FAILURE);
+    }
+    __real_AcpiDbGenerateInterrupt(gsiv);
+}
+
 ACPI_STATUS __wrap_AeRegionHandler(UINT32 function, ACPI_PHYSICAL_ADDRESS address,
                                    UINT32 width, UINT64 *value,
                                    void *handler, void *region)

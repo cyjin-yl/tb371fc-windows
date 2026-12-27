@@ -18,10 +18,28 @@ export ACPI_QTEST="$work/acpi-qtest" POWER_AML="$work/TbPower.aml"
 mkdir -p "$acpi/generate/unix/bin" "$acpi/generate/unix/acpiexec/obj"
 make -C "$acpi/generate/unix/acpiexec" -j"${JOBS:-2}" ACPI_HOST=_LINUX
 read -r -a compiler < <(printf "%s\n" "${CC:-cc}")
+# Pinned acpiexec retains its GED _CRS buffer and handler list at exit.
+# Release both in the private interpreter. Keep allocation tracking enabled.
+tools="$acpi/source/tools/acpiexec"
+sed '/^AeInstallGedHandler (/,/^}/ { /^[[:space:]]*return AE_OK;/i\
+    ACPI_FREE (ReturnBuffer.Pointer);
+}' "$tools/aeinstall.c" > "$work/aeinstall.c"
+sed '/(void) AcpiTerminate ();/i\
+    while (AcpiGbl_GedHandlerList) {\
+        ACPI_GED_HANDLER_INFO *node = AcpiGbl_GedHandlerList;\
+        AcpiGbl_GedHandlerList = node->Next;\
+        ACPI_FREE (node);\
+    }' "$tools/aemain.c" > "$work/aemain.c"
+objects=()
+for obj in "$acpi"/generate/unix/acpiexec/obj/*.o; do
+    case ${obj##*/} in aemain.o|aeinstall.o) continue ;; esac
+    objects+=("$obj")
+done
 "${compiler[@]}" -D_LINUX -D_GNU_SOURCE -DACPI_EXEC_APP \
     -I"$acpi/source/include" -I"$acpi/source/tools/acpiexec" \
-    acpi_bus.c "$acpi"/generate/unix/acpiexec/obj/*.o \
-    -Wl,--wrap=AeRegionHandler -lpthread -lrt -o "$ACPI_QTEST"
+    acpi_bus.c "$work/aeinstall.c" "$work/aemain.c" "${objects[@]}" \
+    -Wl,--wrap=AeRegionHandler,--wrap=AcpiDbGenerateInterrupt \
+    -lpthread -lrt -o "$ACPI_QTEST"
 iasl -tc -p "$work/TbPower" TbPower.asl
 sha256sum "$QEMU_BIN" "$POWER_AML"
 python3 -m unittest discover -s . -p "test_*.py" -v

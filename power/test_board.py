@@ -11,7 +11,7 @@ from board import Controller
 
 
 @contextmanager
-def board(mv=4000, ma=1250, temp=2981, skin=0x3860, omit=None):
+def board(mv=4000, ma=1250, temp=2981, skin=0x3860, omit=None, rig=USBRig):
     words = {6: temp, 8: mv, 10: 0, 12: 4000, 14: 8000, 20: ma & 0xffff,
              42: 27, 44: 50, 60: 10000}
     raw = ";".join(f"{k:02x}={v:04x}" for k, v in words.items() if k != omit)
@@ -23,7 +23,7 @@ def board(mv=4000, ma=1250, temp=2981, skin=0x3860, omit=None):
                      machine="tb371fc,ufs-enabled=off,gcc-boot-configured=off,"
                              "spmi-profile=reference,usb-reference=on,mm8013-reference=on",
                      qom_path="/machine/spmi", extra_qemu_args=extra)
-    with TemporaryDirectory() as tmp, closing(USBRig(args, Path(tmp))) as r:
+    with TemporaryDirectory() as tmp, closing(rig(args, Path(tmp))) as r:
         for pin in (4, 2, 1, 0):
             r.pin(pin, True)
         yield r, Controller(r)

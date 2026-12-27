@@ -1,5 +1,5 @@
-// QEMU TB371FC only. Exclusive firmware ownership of SE3 and these APIDs.
-DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 1)
+// QEMU TB371FC only. Exclusive SE3, SPMI APIDs 9-11 and PDC pin 1.
+DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
 {
     Scope (\_SB)
     {
@@ -169,7 +169,6 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 1)
                 WHEN = Timer
                 Return (One)
             }
-            // The platform event handler must also invoke POLL on changes.
             Method (POLL, 0, Serialized)
             {
                 \_SB.AC0.POLL ()
@@ -205,7 +204,90 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 1)
                 RXP1 = 0x000FFEFE
                 MCLK = 0x21
                 SCLK = 0x702818
+                \_SB.GED0.ARMQ ()
                 POLL ()
+            }
+        }
+
+        // SPMI aggregate -> PDC input 1 -> GIC SPI 481 (GSIV 513).
+        // This reference profile has no other SPMI interrupt consumer.
+        Device (GED0)
+        {
+            Name (_HID, "ACPI0013")
+            Name (_UID, Zero)
+            Name (_CRS, ResourceTemplate () {
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) {513}
+            })
+            OperationRegion (PDC0, SystemMemory, 0x0B220010, 0x108)
+            Field (PDC0, DWordAcc, NoLock, Preserve)
+            {
+                ENAB, 32, Offset (0x104), PIN1, 32
+            }
+            OperationRegion (BATI, SystemMemory, 0x0C6A0000, 0x10C)
+            Field (BATI, DWordAcc, NoLock, WriteAsZeros)
+            {
+                BCM0, 32, Offset (8), BST0, 32, Offset (0x10), BWD0, 32,
+                Offset (0x100), BEN0, 32, BIRQ, 32, BCLR, 32
+            }
+            OperationRegion (USBI, SystemMemory, 0x0C6B0000, 0x10C)
+            Field (USBI, DWordAcc, NoLock, WriteAsZeros)
+            {
+                UCM0, 32, Offset (8), UST0, 32, Offset (0x10), UWD0, 32,
+                Offset (0x100), UEN0, 32, UIRQ, 32, UCLR, 32
+            }
+            // Write an IRQ register group on BATIF (0) or USBIN (1).
+            Method (WRIT, 3, Serialized)
+            {
+                If (Arg0) { UWD0 = Arg2; UCM0 = Arg1 }
+                Else { BWD0 = Arg2; BCM0 = Arg1 }
+                Local0 = 100
+                While (Local0)
+                {
+                    Local0--
+                    Stall (10)
+                    If (Arg0) { Local1 = UST0 }
+                    Else { Local1 = BST0 }
+                    If (Local1) { Return (Local1 == One) }
+                }
+                Return (Zero)
+            }
+            Method (ARMQ, 0, Serialized)
+            {
+                BEN0 = Zero
+                UEN0 = Zero
+                PIN1 = 4
+                // Type, polarity high/low at 0x11..13. Latch clear and
+                // enable at 0x14..15. Only enable successfully armed APIDs.
+                BCLR = 0x30
+                UCLR = 0x10
+                If (WRIT (Zero, 0x112, 0x303030))
+                {
+                    If (WRIT (Zero, 0x141, 0x3030)) { BEN0 = One }
+                }
+                If (WRIT (One, 0x112, 0x101010))
+                {
+                    If (WRIT (One, 0x141, 0x1010)) { UEN0 = One }
+                }
+                ENAB |= 2
+            }
+            Method (_EVT, 1, Serialized)
+            {
+                If (Arg0 != 513) { Return () }
+                Local0 = BIRQ & 0x30
+                Local1 = UIRQ & 0x10
+                // Clear arbiter before peripheral. Mask a failed source
+                // instead of repeatedly taking a level interrupt.
+                If (Local0)
+                {
+                    BCLR = Local0
+                    If (!WRIT (Zero, 0x140, Local0)) { BEN0 = Zero }
+                }
+                If (Local1)
+                {
+                    UCLR = Local1
+                    If (!WRIT (One, 0x140, Local1)) { UEN0 = Zero }
+                }
+                If (Local0 || Local1) { \_SB.BAT0.POLL () }
             }
         }
     }
