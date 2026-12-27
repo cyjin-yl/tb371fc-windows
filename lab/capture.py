@@ -69,16 +69,24 @@ def observe(mon, out, seconds, transport, media):
     if not any(obj['name'] == 'machine' and obj['type'] == 'child<tb371fc-machine>'
                for obj in objects):
         raise ValueError('wrong QOM machine')
-    if transport == 'sd-snapshot':
+    if transport != 'ramdisk':
+        # Check both the active device and its underlying file. A writable
+        # snapshot over a read-only image must not satisfy this contract.
+        active = [d['inserted'] for d in mon.call('query-block') if 'inserted' in d]
         nodes = mon.call('query-named-block-nodes')
-        if not any(node['drv'] == 'file' and node['file'] == str(media.resolve())
-                   and node['ro'] is True for node in nodes):
-            raise ValueError('SD source is not read-only')
-    elif transport == 'ufs':
-        blocks = mon.call('query-block')
-        if not any(dev.get('inserted', {}).get('node-name') == 'media'
-                   and dev['inserted']['ro'] is True for dev in blocks):
-            raise ValueError('read-only UFS media not attached')
+        expected = {'media': media}
+        if transport == 'synthetic':
+            expected = {'sd': media, **{f'lun{i}': media.with_name(f'lun{i}.raw') for i in range(6)}}
+        if len(nodes) != 2 * len(expected) or len(active) != len(expected):
+            raise ValueError('unexpected block graph, refusing extra disks or overlays')
+        for name, path in expected.items():
+            ro = name != 'lun0'
+            if not any(d.get('node-name') == name and d['drv'] == 'raw' and d['ro'] is ro
+                       and d['file'] == str(path.resolve()) for d in active):
+                raise ValueError(f'wrong active disk or permissions: {name}')
+            if not any(n['drv'] == 'file' and n['file'] == str(path.resolve())
+                       and n['ro'] is ro for n in nodes):
+                raise ValueError(f'wrong file permissions: {name}')
     mon.call('cont')
     start = time.monotonic()
     for mark in sorted({1, min(seconds, 5), seconds}):
@@ -110,20 +118,26 @@ def capture(args, report):
         raise ValueError('ramdisk exceeds the tb371fc-min loader window with DTB space reserved')
     if args.media.stat().st_size % (4096 if ufs else 512):
         raise ValueError('media size must be a whole number of sectors')
-    machine = MACHINE + (',sdcc2-reference=on' if args.transport == 'sd-snapshot' else '')
+    machine = MACHINE + (',sdcc2-reference=on' if args.transport in ('sd', 'synthetic') else '')
     cmd = [str(args.qemu.resolve()), '-M', machine, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
            '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot', '-no-shutdown',
            '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
            '-kernel', str(args.firmware.resolve())]
-    if ufs:
+    if args.transport == 'synthetic':
+        # Use the sibling storage builder's validated GPTs and policy, never
+        # an arbitrary JSON argv file. Only the fresh synthetic LUN 0 is writable.
+        try:
+            from storage.media import devices
+        except ModuleNotFoundError as exc:
+            raise ValueError('set PYTHONPATH to the checkout containing storage/media.py') from exc
+        if args.media.name != 'sd.raw':
+            raise ValueError('synthetic storage requires the generated sd.raw')
+        cmd += devices(args.media.parent.resolve())
+    elif args.transport in ('ufs', 'sd'):
         backend = {'driver': 'raw', 'read-only': True, 'node-name': 'media',
                    'file': {'driver': 'file', 'read-only': True, 'filename': str(args.media.resolve())}}
-        cmd += ['-blockdev', json.dumps(backend), '-device', 'ufs-lu,bus=ufs0,drive=media,lun=0']
-    elif args.transport == 'sd-snapshot':
-        # sd-card requires write permission. QEMU discards the writable overlay on exit.
-        source = str(args.media.resolve()).replace(',', ',,')
-        cmd += ['-drive', f'if=none,id=sd0,format=raw,file={source},snapshot=on',
-                '-device', 'sd-card,drive=sd0']
+        device = 'ufs-lu,bus=ufs0,drive=media,lun=0' if ufs else 'sd-card,bus=sd-bus,drive=media'
+        cmd += ['-blockdev', json.dumps(backend), '-device', device]
     else:
         cmd += ['-initrd', str(args.media.resolve())]
     report.update(command=cmd, qemu_sha256=digest(args.qemu), transport=args.transport,
@@ -155,8 +169,8 @@ def main():
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--firmware-sha256', required=True)
     parser.add_argument('--media-sha256', required=True)
-    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd-snapshot'), required=True,
-                        help='read-only FAT initrd, read-only 4Kn UFS LUN0, or SD with disposable writable overlay')
+    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd', 'synthetic'), required=True,
+                        help='read-only initrd, UFS or SD, or storage/media.py SD + six LUNs (LUN 0 writable)')
     parser.add_argument('--seconds', type=int, default=10,
                         help='wall-clock observation interval, 1 to 3600 (default 10)')
     args = parser.parse_args()

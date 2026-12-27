@@ -28,8 +28,13 @@ EFI_STATUS EFIAPI Entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     status = st->BootServices->HandleProtocol(info->DeviceHandle, &block, (VOID **)&io);
     if (EFI_ERROR(status))
         return status;
-    if (!io->Media->MediaPresent || !io->Media->ReadOnly)
+    if (!io->Media->MediaPresent)
+        return EFI_NO_MEDIA;
+    if (!io->Media->ReadOnly) {
+        st->ConOut->OutputString(st->ConOut,
+            L"TB371FC probe: SecureBoot=1, Block IO ReadOnly=0\r\n");
         return EFI_ACCESS_DENIED;
+    }
     return st->ConOut->OutputString(st->ConOut,
         L"TB371FC probe: SecureBoot=1, boot volume read-only\r\n");
 }

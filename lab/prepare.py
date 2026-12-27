@@ -7,7 +7,7 @@ Windows VM use rights. Keep all inputs and outputs outside the repository.
 
 ramdisk: 120 MiB FAT32, EFI loader and boot files only. No WinPE WIM fits.
 ufs: 4Kn FAT32 volume including sources/boot.wim. Requires UFS-capable UEFI.
-sd-snapshot: GPT SDCC2 with FAT32 ESP and boot.wim, disposable guest writes.
+sd: GPT SDCC2 with FAT32 ESP and boot.wim, requires native read-only SD support.
 No volume contains install.wim or constitutes an installed system disk.
 """
 
@@ -46,7 +46,7 @@ def build(iso, locale, transport, output):
 
 def pack(files, required, transport, work, output):
     ufs = transport == 'ufs'
-    sd = transport == 'sd-snapshot'
+    sd = transport == 'sd'
     paths = {p.relative_to(files).as_posix().lower(): p for p in files.rglob('*') if p.is_file()}
     for name in required:
         if name not in paths or not paths[name].stat().st_size:
@@ -84,7 +84,7 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument('iso', type=Path)
     cli.add_argument('--locale', choices=ISO, required=True)
-    cli.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd-snapshot'), required=True)
+    cli.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd'), required=True)
     cli.add_argument('--out', type=Path, required=True)
     args = cli.parse_args()
     os.umask(0o077)
