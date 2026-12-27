@@ -61,7 +61,7 @@ class Monitor:
             return reply['return']
 
 
-def observe(mon, out, seconds, ufs):
+def observe(mon, out, seconds, transport, media):
     if 'QMP' not in mon.receive(time.monotonic() + 30):
         raise ValueError('missing QMP greeting')
     mon.call('qmp_capabilities')
@@ -69,7 +69,12 @@ def observe(mon, out, seconds, ufs):
     if not any(obj['name'] == 'machine' and obj['type'] == 'child<tb371fc-machine>'
                for obj in objects):
         raise ValueError('wrong QOM machine')
-    if ufs:
+    if transport == 'sd-snapshot':
+        nodes = mon.call('query-named-block-nodes')
+        if not any(node['drv'] == 'file' and node['file'] == str(media.resolve())
+                   and node['ro'] is True for node in nodes):
+            raise ValueError('SD source is not read-only')
+    elif transport == 'ufs':
         blocks = mon.call('query-block')
         if not any(dev.get('inserted', {}).get('node-name') == 'media'
                    and dev['inserted']['ro'] is True for dev in blocks):
@@ -78,8 +83,9 @@ def observe(mon, out, seconds, ufs):
     start = time.monotonic()
     for mark in sorted({1, min(seconds, 5), seconds}):
         time.sleep(max(0, start + mark - time.monotonic()))
-        if not mon.call('query-status')['running']:
-            raise ValueError('guest stopped during observation')
+        status = mon.call('query-status')['status']
+        if status not in ('running', 'shutdown'):
+            raise ValueError(f'unexpected guest state: {status}')
         mon.call('query-cpus-fast')
         path = out / f'frame-{mark}.ppm'
         mon.call('screendump', filename=str(path))
@@ -88,7 +94,9 @@ def observe(mon, out, seconds, ufs):
                 raise ValueError('unexpected TB371FC frame format')
             if frame.readline().strip() != b'255' or path.stat().st_size - frame.tell() != 2944 * 1840 * 3:
                 raise ValueError('incomplete TB371FC frame')
-    if ufs:
+        if status == 'shutdown':
+            break
+    if transport != 'ramdisk':
         mon.call('query-blockstats')
     mon.call('quit')
 
@@ -98,18 +106,24 @@ def capture(args, report):
     ufs = args.transport == 'ufs'
     for path, sha in ((args.firmware, args.firmware_sha256), (args.media, args.media_sha256)):
         pinned(path, sha)
-    if not ufs and args.media.stat().st_size > 120 * 1024 * 1024:
+    if args.transport == 'ramdisk' and args.media.stat().st_size > 120 * 1024 * 1024:
         raise ValueError('ramdisk exceeds the tb371fc-min loader window with DTB space reserved')
     if args.media.stat().st_size % (4096 if ufs else 512):
         raise ValueError('media size must be a whole number of sectors')
-    cmd = [str(args.qemu.resolve()), '-M', MACHINE, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
-           '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot',
+    machine = MACHINE + (',sdcc2-reference=on' if args.transport == 'sd-snapshot' else '')
+    cmd = [str(args.qemu.resolve()), '-M', machine, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
+           '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot', '-no-shutdown',
            '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
            '-kernel', str(args.firmware.resolve())]
     if ufs:
         backend = {'driver': 'raw', 'read-only': True, 'node-name': 'media',
                    'file': {'driver': 'file', 'read-only': True, 'filename': str(args.media.resolve())}}
         cmd += ['-blockdev', json.dumps(backend), '-device', 'ufs-lu,bus=ufs0,drive=media,lun=0']
+    elif args.transport == 'sd-snapshot':
+        # sd-card requires write permission. QEMU discards the writable overlay on exit.
+        source = str(args.media.resolve()).replace(',', ',,')
+        cmd += ['-drive', f'if=none,id=sd0,format=raw,file={source},snapshot=on',
+                '-device', 'sd-card,drive=sd0']
     else:
         cmd += ['-initrd', str(args.media.resolve())]
     report.update(command=cmd, qemu_sha256=digest(args.qemu), transport=args.transport,
@@ -120,7 +134,7 @@ def capture(args, report):
             guest.close()
             mon = Monitor(host, trace)
             try:
-                observe(mon, out, args.seconds, ufs)
+                observe(mon, out, args.seconds, args.transport, args.media)
                 if proc.wait(timeout=10):
                     raise ValueError('QEMU exited unsuccessfully')
             finally:
@@ -141,8 +155,8 @@ def main():
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--firmware-sha256', required=True)
     parser.add_argument('--media-sha256', required=True)
-    parser.add_argument('--transport', choices=('ramdisk', 'ufs'), required=True,
-                        help='tb371fc-min read-only FAT initrd or read-only raw 4Kn UFS LUN0')
+    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd-snapshot'), required=True,
+                        help='read-only FAT initrd, read-only 4Kn UFS LUN0, or SD with disposable writable overlay')
     parser.add_argument('--seconds', type=int, default=10,
                         help='wall-clock observation interval, 1 to 3600 (default 10)')
     args = parser.parse_args()

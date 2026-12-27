@@ -24,14 +24,14 @@ PYTHONPATH="$lab" python3 -c '
 from pathlib import Path
 from prepare import pack
 import shutil
-for name, app, ufs in (("signed", "signed.efi", False), ("unsigned", "probe.efi", False),
-                       ("ufs", "signed.efi", True)):
+for name, app, transport in (("signed", "signed.efi", "ramdisk"), ("unsigned", "probe.efi", "ramdisk"),
+                       ("ufs", "signed.efi", "ufs")):
     work = Path(name + "-volume")
     tree = work / "files"
     entry = "efi/boot/bootaa64.efi"
     (tree / entry).parent.mkdir(parents=True)
     shutil.copyfile(app, tree / entry)
-    pack(tree, [entry], ufs, work, Path(name + ".fat"))
+    pack(tree, [entry], transport, work, Path(name + ".fat"))
 '
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 fwsha=$(sha "$firmware")
