@@ -240,12 +240,27 @@ def create(out, winpe=None, install=None):
 def devices(out):
     manifest = json.loads((out / "media.json").read_text())
     result = []
+    ids = set()
     for lun, count in enumerate((2 * GiB // 512, *BLOCKS), -1):
         sd = lun < 0
         node = "sd" if sd else f"lun{lun}"
         path = out / (node + ".raw")
         entry = manifest["disks"][path.name]
-        check_disk(path, 512 if sd else 4096, count, entry["partitions"], entry["guid"])
+        block = 512 if sd else 4096
+        require((entry["block"], entry["sectors"]) == (block, count), "unexpected disk geometry")
+        disk_id = uuid.UUID(entry["guid"])
+        require(disk_id.int and disk_id not in ids, "missing or duplicate GPT disk identity")
+        ids.add(disk_id)
+        parts = []
+        if sd:
+            parts = layout(True, 2 * GiB - 2 * MiB)
+        elif lun == 0:
+            capacity = entry["partitions"][0][2] * block
+            require(GiB <= capacity < (count * block - 18 * MiB) and capacity % GiB == 0,
+                    "invalid UFS ESP size")
+            parts = layout(False, capacity)
+        require(entry["partitions"] == [list(part) for part in parts], "unexpected disk layout")
+        check_disk(path, block, count, parts, entry["guid"])
         ro = lun != 0
         require(stat.S_IMODE(path.stat().st_mode) == (0o400 if ro else 0o600), "disk mode changed")
         drive = {"driver": "raw", "node-name": node, "read-only": ro,

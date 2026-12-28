@@ -11,10 +11,10 @@ from media import BLOCKS, MiB, create, devices
 
 
 def sdcc(qemu, root, args):
-    from test_sdhci_sm8250 import SdccRig
+    from storage_rig import StorageRig
     from test_sdcc2_media import select_card, read_sector
 
-    with closing(SdccRig(qemu, root, extra_args=args)) as r:
+    with closing(StorageRig(qemu, root, extra_args=args)) as r:
         cmd = select_card(r)
         assert not r.h(0x24) & (1 << 19)
         with (root / "sd.raw").open("rb") as f:
@@ -26,17 +26,25 @@ def sdcc(qemu, root, args):
 
 
 def ufs(qemu, root, args):
-    from test_ufs_migration import UFSRig, setup, io, flush, host_block
+    from storage_rig import StorageRig
+    from test_ufs_migration import setup, io, flush, host_block
 
     def request(lun, cdb, size):
         status, rsp, buf = r.scsi(cdb, lun=lun, buffer_size=size)
         assert status == 0 and rsp[7] == 0, (lun, status, rsp[:52].hex())
         return buf
 
-    # The upstream rig owns the first raw backend and UFS LU. Exercise the
-    # other five unchanged, alongside the actual protected SD device.
-    media = ["-M", "sdcc2-reference=on", *args[:4], *args[8:]]
-    with closing(UFSRig(qemu, root, disk=root / "lun0.raw", extra_args=media)) as r:
+    # Use exactly the storage graph consumed by lab/capture.py --transport synthetic.
+    with closing(StorageRig(qemu, root, extra_args=args, ufs=True)) as r:
+        expected = {"sd": True, **{f"lun{i}": i != 0 for i in range(6)}}
+        active = [d["inserted"] for d in r.monitor("query-block") if "inserted" in d]
+        nodes = r.monitor("query-named-block-nodes")
+        assert len(active) == len(expected) and len(nodes) == 2 * len(expected)
+        for name, ro in expected.items():
+            path = str((root / f"{name}.raw").resolve())
+            assert any(d["node-name"] == name and d["drv"] == "raw" and d["ro"] is ro
+                       and d["file"] == path for d in active), name
+            assert any(n["drv"] == "file" and n["file"] == path and n["ro"] is ro for n in nodes), name
         setup(r)
         report = request(0, [0xa0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0], 64)
         assert report[:4] == struct.pack(">I", 48) and report[9:56:8] == bytes(range(6))
@@ -57,7 +65,13 @@ def ufs(qemu, root, args):
         flush(r)
         assert io(r, 8) == pattern and host_block(root / "lun0.raw", 8) == pattern
         for lun in range(1, 6):
+            # A rejected short PRDT or an unrelated SCSI failure must not pass.
+            status, rsp, _ = r.scsi([0x2a, 0, 0, 0, 0, 8, 0, 0, 1, 0], lun=lun, write=pattern)
+            assert status == 0 and rsp[7] == 2 and rsp[36] == 7 and rsp[46:48] == b"\x27\x00", (
+                lun, status, rsp[:52].hex())
+            assert request(lun, [0x28, 0, 0, 0, 0, 8, 0, 0, 1, 0], 4096) == bytes(4096)
             assert host_block(root / f"lun{lun}.raw", 8) == bytes(4096)
+        assert io(r, 8) == pattern
 
 
 def main():

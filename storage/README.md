@@ -24,9 +24,15 @@ as individual strings to the board launcher. If it already supplies `-M`, merge
 `sdcc2-reference=on,ufs-enabled=on` into its `tb371fc` machine argument and
 append the array from index 2. Retain explicit `read-only` on both nodes of the
 SD card and LUNs 1–5. The required QEMU tree provides
-`tb371fc/tests/test_sdcc2_media.py`. An older build rejecting read-only SD
+`tb371fc/tests/storage_rig.py`. An older build rejecting read-only SD
 cannot run this profile. Do not substitute a writable overlay. Use the same
 private files for a cold reboot test, and generate a new set per independent run.
+
+For the lab integration set `PYTHONPATH` to the Windows repository root and
+use `lab/capture.py --transport synthetic --media /work/private/fresh/sd.raw`
+with the lab firmware, hash and output arguments. This mode calls `devices()`
+directly. The single-volume `sd` and `ufs` transports stay read-only. Never
+pass a standalone FAT volume from `lab/prepare.py` as a synthetic disk set.
 
 * SDCC2 gets a 2 GiB SDSC card with 512-byte sectors and a FAT32 ESP. Select
   its removable-media path explicitly to test SD boot.
@@ -57,7 +63,9 @@ python3 qtest.py --source /work/qemu --qemu /work/build/qemu-system-aarch64
 For the optional large case, capture more than 4 GiB of distinct files using
 `wimlib-imagex capture` with `--compress=none`. The QTest uses disposable
 fresh media, SDCC2 commands and UFS translated DMA, REPORT LUNS, READ CAPACITY,
-primary and backup GPT reads, and a LUN 0 gap write, flush and host readback.
+primary and backup GPT reads, a LUN 0 gap write, flush and host readback, and
+WRITE(10) with DATA PROTECT sense and unchanged sectors on LUNs 1–5. The
+guarded TCG launcher checks the block graph with QMP before issuing I/O.
 QTest does not execute firmware or Windows.
 
 For **Windows evidence**, retain the QEMU revision, binary digest, exact
