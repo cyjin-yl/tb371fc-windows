@@ -124,7 +124,14 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
                     If (GOOD)
                     {
                         GOOD = Zero
+                        TRIP = Zero
+                        INFO [2] = Zero
+                        INFO [3] = Zero
+                        INFO [6] = Zero
+                        INFO [7] = Zero
+                        INFO [8] = 0xFFFFFFFF
                         STAT = Package (4) {0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF}
+                        Notify (BAT0, One) // Device Check: reevaluate _STA bit 4.
                         Notify (BAT0, 0x81)
                         Notify (BAT0, 0x80)
                     }
@@ -146,31 +153,38 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
                 }
                 ElseIf (Arg1) { Local3 = 2 }
                 Local4 = (Arg1 * Arg0) / 1000
-                If (!GOOD || DerefOf (INFO [2]) != Local0 ||
-                    DerefOf (INFO [3]) != Local1 || DerefOf (INFO [8]) != Arg5)
+                Local7 = (!GOOD || DerefOf (INFO [2]) != Local0 ||
+                          DerefOf (INFO [3]) != Local1 || DerefOf (INFO [8]) != Arg5)
+                If (Local7)
                 {
                     INFO [2] = Local0
                     INFO [3] = Local1
                     INFO [6] = Local0 / 10
                     INFO [7] = Local0 / 25
                     INFO [8] = Arg5
-                    Notify (BAT0, 0x81)
                 }
                 If (Local2 <= DerefOf (INFO [7])) { Local3 |= 4 }
                 Local5 = DerefOf (STAT [2])
                 Local6 = (GOOD && TRIP && ((Local5 < TRIP && Local2 >= TRIP) ||
                                            (Local5 > TRIP && Local2 <= TRIP)))
-                If (!GOOD || Local6 || Local5 != Local2 || DerefOf (STAT [0]) != Local3 ||
-                    DerefOf (STAT [1]) != Local4 || DerefOf (STAT [3]) != Arg0)
+                Local6 = (!GOOD || Local6 || Local5 != Local2 || DerefOf (STAT [0]) != Local3 ||
+                          DerefOf (STAT [1]) != Local4 || DerefOf (STAT [3]) != Arg0)
+                If (Local6)
                 {
                     STAT [0] = Local3
                     STAT [1] = Local4
                     STAT [2] = Local2
                     STAT [3] = Arg0
-                    Notify (BAT0, 0x80)
                 }
-                GOOD = One
+                // Publish the complete sample before Windows can query the slot.
                 WHEN = Timer
+                If (!GOOD)
+                {
+                    GOOD = One
+                    Notify (BAT0, One)
+                }
+                If (Local7) { Notify (BAT0, 0x81) }
+                If (Local6) { Notify (BAT0, 0x80) }
                 Return (One)
             }
             Method (POLL, 0, Serialized)

@@ -26,7 +26,8 @@ case $(sha256sum build.sh) in
             echo "this firmware build does not support --ufs" >&2
             exit 2
         fi ;;
-    "036fbf66ddc6c5d929a8b7ddf71ab9f9a1f2ecd087f96b5ca81dc47e22481a93  build.sh")
+    "036fbf66ddc6c5d929a8b7ddf71ab9f9a1f2ecd087f96b5ca81dc47e22481a93  build.sh"|\
+    "b689c55ef3ea136ef036ea4323bbd8905ebd0604cb8b3164bcf2d5ba5dc17b0a  build.sh")
         if (( $# )); then
             mkdir ../storage
             cp "$source_dir/../storage/ufs-boot.patch" ../storage/
