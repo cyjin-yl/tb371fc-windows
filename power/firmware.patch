@@ -1,0 +1,58 @@
+--- build.sh
++++ build.sh
+@@ -51,7 +51,7 @@
+ mkdir "$min/Probe"
+ cp "$here/Probe.c" "$here/Probe.inf" "$min/Probe/"
+ cp "$here/Windows.c" "$here/Ufs.c" "$min/BootManagerLib/"
+-for table in Dsdt Ufs; do
++for table in Dsdt Ufs TbPower; do
+     iasl -we -p "$work/$table" "$here/$table.asl"
+     od -An -v -tu1 "$work/$table.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/$table.inc"
+ done
+--- Windows.c
++++ Windows.c
+@@ -171,6 +171,10 @@
+   EFI_ACPI_TABLE_PROTOCOL *Acpi;
+   EFI_SMBIOS_PROTOCOL     *Smbios;
+   EFI_STATUS              Status;
++  UINTN                   PowerKey;
++  STATIC UINT8 Power[] = {
++#include "TbPower.inc"
++  };
+ 
+   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&Acpi);
+   if (EFI_ERROR (Status)) {
+@@ -188,6 +192,10 @@
+   if (EFI_ERROR (Status)) {
+     return Status;
+   }
++  Status = Acpi->InstallAcpiTable (Acpi, Power, sizeof (Power), &PowerKey);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
+   Status = InstallSmbios (Smbios);
+   if (EFI_ERROR (Status)) {
+     return Status;
+--- Probe.c
++++ Probe.c
+@@ -55,6 +55,10 @@
+     CHECK (Valid (Table));
+     switch (Table->Signature) {
+       case SIGNATURE_32 ('S','S','D','T'):
++        if (CompareMem (&Table->OemTableId, "TBPOWER ", 8) == 0) {
++          CHECK (!(Found & BIT3) && Table->OemRevision == 2);
++          Found |= BIT3;
++        }
+         if (CompareMem (&Table->OemTableId, "TB37UFS0", 8) == 0) {
+           DEBUG ((DEBUG_ERROR, "TB-PROBE UFS0 SSDT checksum verified\n"));
+         }
+@@ -90,7 +94,8 @@
+         break;
+     }
+   }
+-  CHECK ((Found == 7) && (Offset == Xsdt->Length));
++  CHECK ((Found == 15) && (Offset == Xsdt->Length));
++  DEBUG ((DEBUG_ERROR, "TB-PROBE TBPOWER SSDT revision 2 checksum verified\n"));
+   return EFI_SUCCESS;
+ }
+ 
