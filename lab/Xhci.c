@@ -5,6 +5,8 @@
 #include <Library/TimerLib.h>
 #include <Library/UefiLib.h>
 #include <libfdt.h>
+// usb_host.c supplies its own unsigned bit mask instead of EDK II's BIT31.
+#undef BIT31
 #include "usb_host.c"
 
 STATIC UINT8 XhciSsdt[] = {
@@ -31,7 +33,9 @@ InstallLabXhci (EFI_ACPI_TABLE_PROTOCOL *Acpi)
   }
 
   Result = tb_usb_host_init (&Io);
-  if ((Result != TB_USB_READY) || ((UsbRead (USB + 0x44) & 0x1805) != 1)) {
+  if ((Result != TB_USB_READY) || (tb_usb2_port (&Io) != 2) ||
+      ((UsbRead (USB + 0x40) & 3) != 0) || ((UsbRead (USB + 0x44) & 0x1805) != 1) ||
+      ((UsbRead (USB + 0x450) & BIT9) == 0)) {
     DEBUG ((DEBUG_ERROR, "XHC0: USB host handoff failed, stage %u\n", (UINT32)Result));
     return EFI_DEVICE_ERROR;
   }

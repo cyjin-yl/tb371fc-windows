@@ -45,7 +45,7 @@ class Monitor:
         self.trace.write(line)
         return json.loads(line)
 
-    def call(self, name, **kwargs):
+    def call(self, name, *, absent=None, **kwargs):
         self.seq += 1
         command = {'execute': name, 'arguments': kwargs, 'id': self.seq}
         line = json.dumps(command).encode() + b'\n'
@@ -56,12 +56,39 @@ class Monitor:
             reply = self.receive(deadline)
             if 'event' in reply:
                 continue
+            if absent and reply.get('id') == self.seq:
+                error = reply.get('error', {})
+                if error.get('desc') == f'Input handler not found for event type {absent}':
+                    return
+                raise ValueError(f'expected disconnected {absent} input: {reply}')
             if reply.get('id') != self.seq or 'return' not in reply:
                 raise ValueError(f'QMP {name}: {reply}')
             return reply['return']
 
 
-def observe(mon, out, seconds, transport, media):
+# The board has one primary connector. Both HID devices share its USB 1.1 hub.
+HID = (('usb-kbd', 'labkbd', '1.1'), ('usb-mouse', 'labmouse', '1.2'))
+
+
+def hid_step(mon, offset):
+    # Do not send a click, Enter or any other confirmation to Setup.
+    if offset == 16:
+        for _, name, _ in HID:
+            mon.call('device_del', id=name)
+    elif offset == 26:
+        for driver, name, port in HID:
+            mon.call('device_add', driver=driver, id=name, port=port,
+                     bus='usb-bus.0', usb_version=1)
+    elif offset in (0, 21, 60):
+        events = [{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': 'tab'}}}
+                  for down in (True, False)]
+        mon.call('input-send-event', events=events, absent='key' if offset == 21 else None)
+    elif offset in (8, 22, 68):
+        events = [{'type': 'rel', 'data': {'axis': 'x', 'value': -96 if offset == 68 else 96}}]
+        mon.call('input-send-event', events=events, absent='rel' if offset == 22 else None)
+
+
+def observe(mon, out, seconds, transport, media, cycle):
     if 'QMP' not in mon.receive(time.monotonic() + 30):
         raise ValueError('missing QMP greeting')
     mon.call('qmp_capabilities')
@@ -91,11 +118,18 @@ def observe(mon, out, seconds, transport, media):
     start = time.monotonic()
     marks = {1, min(seconds, 5), seconds}
     marks.update(t for t in (45, 180, 240, 270, 300, 360, 420, 480, 540) if t < seconds)
+    if cycle is not None:
+        # Observe each control before and after input, disconnect, and recovery.
+        marks.update(cycle + t for t in (-1, 0, 5, 8, 13, 16, 21, 22, 26, 59, 60, 65, 68, 73))
     for mark in sorted(marks):
         time.sleep(max(0, start + mark - time.monotonic()))
         status = mon.call('query-status')['status']
         if status not in ('running', 'shutdown'):
             raise ValueError(f'unexpected guest state: {status}')
+        if cycle is not None:
+            if status == 'shutdown' or time.monotonic() - start > mark + 3:
+                raise ValueError('guest stopped or missed HID capture deadline')
+            hid_step(mon, mark - cycle)
         mon.call('query-cpus-fast')
         path = out / f'frame-{mark}.ppm'
         mon.call('screendump', filename=str(path))
@@ -134,6 +168,11 @@ def capture(args, report):
            '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot', '-no-shutdown',
            '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
            '-kernel', str(args.firmware.resolve())]
+    if args.usb_hid:
+        cmd[cmd.index('-M') + 1] += ',spmi-profile=reference,usb-reference=on'
+        cmd += ['-device', 'usb-hub,bus=usb-bus.0,port=1,id=labhub']
+        for driver, name, port in HID:
+            cmd += ['-device', f'{driver},bus=usb-bus.0,port={port},id={name},usb_version=1']
     if args.transport == 'synthetic':
         # Use the sibling storage builder's validated GPTs and policy, never
         # an arbitrary JSON argv file. Only the fresh synthetic LUN 0 is writable.
@@ -159,7 +198,7 @@ def capture(args, report):
             guest.close()
             mon = Monitor(host, trace)
             try:
-                observe(mon, out, args.seconds, args.transport, args.media)
+                observe(mon, out, args.seconds, args.transport, args.media, args.hid_cycle_at)
                 if proc.wait(timeout=10):
                     raise ValueError('QEMU exited unsuccessfully')
             finally:
@@ -186,7 +225,13 @@ def main():
                         help='use a temporary 8 GiB RAM file on private storage under --out')
     parser.add_argument('--seconds', type=int, default=10,
                         help='wall-clock observation interval, 1 to 3600 (default 10)')
+    parser.add_argument('--usb-hid', action='store_true',
+                        help='attach a USB hub, keyboard and mouse to the XHC0 firmware profile')
+    parser.add_argument('--hid-cycle-at', type=int, metavar='SECOND',
+                        help='send Tab and pointer motion, unplug both devices and repeat after reconnect')
     args = parser.parse_args()
+    if args.hid_cycle_at is not None and (not args.usb_hid or not 2 <= args.hid_cycle_at <= args.seconds - 73):
+        parser.error('HID cycle needs --usb-hid, a preceding frame and 73 seconds of capture')
     if not 1 <= args.seconds <= 3600:
         parser.error('seconds must be in [1, 3600]')
     os.umask(0o077)
