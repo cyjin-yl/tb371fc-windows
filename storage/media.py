@@ -237,7 +237,8 @@ def create(out, winpe=None, install=None):
     return manifest
 
 
-def devices(out):
+def devices(out, *, board_sd=False):
+    """The lab attaches its own SD device. Guarded runs use sdcc2-drive=sd."""
     manifest = json.loads((out / "media.json").read_text())
     result = []
     ids = set()
@@ -265,8 +266,10 @@ def devices(out):
         require(stat.S_IMODE(path.stat().st_mode) == (0o400 if ro else 0o600), "disk mode changed")
         drive = {"driver": "raw", "node-name": node, "read-only": ro,
                  "file": {"driver": "file", "filename": str(path.absolute()), "read-only": ro}}
-        dev = "sd-card,bus=sd-bus" if sd else f"ufs-lu,bus=ufs0,lun={lun}"
-        result.extend(["-blockdev", json.dumps(drive), "-device", dev + ",drive=" + node])
+        result.extend(["-blockdev", json.dumps(drive)])
+        if not sd or not board_sd:
+            dev = "sd-card,bus=sd-bus" if sd else f"ufs-lu,bus=ufs0,lun={lun}"
+            result.extend(["-device", dev + ",drive=" + node])
     return result
 
 
@@ -278,4 +281,5 @@ if __name__ == "__main__":
     options = parser.parse_args()
     os.umask(0o077)
     create(options.out, options.winpe, options.install_wim)
-    print(json.dumps(["-M", "tb371fc,sdcc2-reference=on,ufs-enabled=on", *devices(options.out)]))
+    print(json.dumps(["-M", "tb371fc,sdcc2-reference=on,sdcc2-drive=sd,ufs-enabled=on",
+                      *devices(options.out, board_sd=True)]))

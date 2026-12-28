@@ -21,7 +21,7 @@ can only be validated by booting. Do not put installation files in this tree.
 
 The command emits a JSON argv array for **qemu-tb371fc**. Pass the arguments
 as individual strings to the board launcher. If it already supplies `-M`, merge
-`sdcc2-reference=on,ufs-enabled=on` into its `tb371fc` machine argument and
+`sdcc2-reference=on,sdcc2-drive=sd,ufs-enabled=on` into its `tb371fc` machine argument and
 append the array from index 2. Retain explicit `read-only` on both nodes of the
 SD card and LUNs 1–5. The required QEMU tree provides
 `tb371fc/tests/storage_rig.py`. An older build rejecting read-only SD

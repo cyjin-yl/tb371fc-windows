@@ -85,9 +85,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "media"
         create(root)
-        args = devices(root)
+        args = devices(root, board_sd=True)
         try:
-            sdcc(options.qemu.resolve(), root, args[:4])
+            sdcc(options.qemu.resolve(), root, args[:2])
             ufs(options.qemu.resolve(), root, args)
         finally:
             if (root / "qemu.stderr").exists():
