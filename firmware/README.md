@@ -2,7 +2,7 @@
 
 Build on an authorized Linux CPU devbox. Use a new work directory outside the
 checkout. The build pins source archives by revision and SHA-256, applies
-[the mainline board patches](https://github.com/cyjin-yl/tb371fc-mainline/tree/2dac663e9ed930393b50d8deaba7b7cccbe33936/uefi),
+[the mainline board patches](https://github.com/cyjin-yl/tb371fc-mainline/tree/38e74765b54b77fa194106b216e3dbd84199f01d/uefi),
 then builds the small AArch64 EDK II image with UART diagnostics. No vendor
 DXE package, firmware dump, private key or Windows image is needed to build it.
 

@@ -23,8 +23,8 @@ source_tree() {
 }
 
 # Revisions from tb371fc-mainline/uefi/build.sh and edk2's gitlinks.
-source_tree cyjin-yl/tb371fc-mainline 2dac663e9ed930393b50d8deaba7b7cccbe33936 \
-    d1e3b58dc5e55b28a8c7fcf6f4ded4575fddc700572fe2504db3dfe24921a623 mainline
+source_tree cyjin-yl/tb371fc-mainline 38e74765b54b77fa194106b216e3dbd84199f01d \
+    b532c0d17a28780fadd81c9545fa145907cf0ac7cc58b488476db906f5f09eff mainline
 source_tree edk2-porting/edk2-msm e1952621f419f8db60ed28271264e1b5184c571d \
     d14a2633425e5ad2155578626e6c0c5bd32712f77d9e33f2b6fe794cb8689d61 msm
 source_tree tianocore/edk2 e7aac7fc137e247edad22f7ee53b9a1fba227397 \
