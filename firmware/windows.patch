@@ -1,0 +1,134 @@
+diff --git a/Platform/Lenovo/sm8250/Library/tb371fc/PlatformMemoryMapLib/PlatformMemoryMapLib.c b/Platform/Lenovo/sm8250/Library/tb371fc/PlatformMemoryMapLib/PlatformMemoryMapLib.c
+index 039335d..c7d3896 100644
+--- a/Platform/Lenovo/sm8250/Library/tb371fc/PlatformMemoryMapLib/PlatformMemoryMapLib.c
++++ b/Platform/Lenovo/sm8250/Library/tb371fc/PlatformMemoryMapLib/PlatformMemoryMapLib.c
+@@ -69,6 +69,7 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
+ 	{"QUPV3_0_GSI",      0x00900000, 0x000D0000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+ 	{"QUPV3_1_GSI",      0x00A00000, 0x000D0000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+ 	{"PRNG_CFG_PRNG",    0x00790000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
++	{"UFS HCI and PHY",  0x01D84000, 0x00004000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+ 	{"CRYPTO0 CRYPTO",   0x01DC0000, 0x00040000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+ 	{"TCSR_TCSR_REGS",   0x01FC0000, 0x00030000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+ 	{"GPU_GMU_CX_BLK",   0x02C7D000, 0x00002000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+diff --git a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.c b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.c
+index 80e5924..b087f3a 100644
+--- a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.c
++++ b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.c
+@@ -31,6 +31,8 @@
+ #include <Library/SecureBootVariableProvisionLib.h>
+ #endif
+ 
++EFI_STATUS InstallWindowsTables (VOID);
++
+ #define BOOT_FILE  L"\\EFI\\BOOT\\BOOTAA64.EFI"
+ 
+ /* On the panel, and in the debug output as well. */
+@@ -114,6 +116,7 @@ PlatformBootManagerBeforeConsole (
+   )
+ {
+   EFI_EVENT                 Event;
++  EFI_STATUS                Status;
+   EFI_HANDLE                *Handles;
+   UINTN                     Count;
+   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
+@@ -122,6 +125,13 @@ PlatformBootManagerBeforeConsole (
+   mEnroll = EnrollKeys ();
+  #endif
+ 
++  Status = InstallWindowsTables ();
++  if (EFI_ERROR (Status)) {
++    DEBUG ((DEBUG_ERROR, "TB371FC table installation failed: %r\n", Status));
++    Restart ();
++    CpuDeadLoop ();
++  }
++
+   if (!EFI_ERROR (gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, Nothing, NULL, &gEfiEndOfDxeEventGroupGuid, &Event))) {
+     gBS->SignalEvent (Event);
+     gBS->CloseEvent (Event);
+diff --git a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
+index 52d737a..28f98a5 100644
+--- a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
++++ b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
+@@ -9,15 +9,22 @@
+ 
+ [Sources]
+   BootManagerLib.c
++  Windows.c
++  Ufs.c
+ 
+ [Packages]
+   MdePkg/MdePkg.dec
++  EmbeddedPkg/EmbeddedPkg.dec
+   MdeModulePkg/MdeModulePkg.dec
+   SecurityPkg/SecurityPkg.dec
+   CryptoPkg/CryptoPkg.dec
+ 
+ [LibraryClasses]
+   BaseLib
++  BaseMemoryLib
++  FdtLib
++  IoLib
++  TimerLib
+   DebugLib
+   DevicePathLib
+   MemoryAllocationLib
+@@ -32,11 +39,14 @@
+   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+ 
+ [Protocols]
++  gEfiAcpiTableProtocolGuid
++  gEfiSmbiosProtocolGuid
+   gEfiGraphicsOutputProtocolGuid
+   gEfiSimpleFileSystemProtocolGuid
+   gEfiBlockIoProtocolGuid
+   gEdkiiNonDiscoverableDeviceProtocolGuid
+ 
+ [Guids]
++  gFdtTableGuid
+   gEfiEndOfDxeEventGroupGuid
+   gEfiGlobalVariableGuid
+diff --git a/Platform/Lenovo/sm8250/tb371fc-min.dsc b/Platform/Lenovo/sm8250/tb371fc-min.dsc
+index 4fe40de..d4e275a 100644
+--- a/Platform/Lenovo/sm8250/tb371fc-min.dsc
++++ b/Platform/Lenovo/sm8250/tb371fc-min.dsc
+@@ -42,12 +42,17 @@
+   gEmbeddedTokenSpaceGuid.PcdPrePiProduceMemoryTypeInformationHob|TRUE
+ 
+ [PcdsFixedAtBuild.common]
++  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"LENOVO"
++  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x2043463137334254
++  gEfiMdeModulePkgTokenSpaceGuid.PcdSmbiosVersion|0x0306
++  gEfiMdeModulePkgTokenSpaceGuid.PcdSmbiosEntryPointProvideMethod|0x2
+   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000
+   gArmTokenSpaceGuid.PcdSystemMemorySize|0x200000000
+   gArmTokenSpaceGuid.PcdCpuVectorBaseAddress|0x9FF8C000
+   gArmTokenSpaceGuid.PcdArmArchTimerFreqInHz|19200000
+-  gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|17
+-  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|18
++  gArmTokenSpaceGuid.PcdArmArchTimerSecIntrNum|29
++  gArmTokenSpaceGuid.PcdArmArchTimerIntrNum|30
++  gArmTokenSpaceGuid.PcdArmArchTimerHypIntrNum|28
+   gArmTokenSpaceGuid.PcdGicDistributorBase|0x17a00000
+   gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x17a60000
+   gEmbeddedTokenSpaceGuid.PcdPrePiStackBase|0x9ff90000
+@@ -263,4 +268,7 @@
+   MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
+   FatPkg/EnhancedFatDxe/Fat.inf
+ 
++  MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
++  MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
++  Platform/Lenovo/sm8250/tb371fc-min/Probe/Probe.inf
+   MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
+diff --git a/Platform/Lenovo/sm8250/tb371fc-min.fdf b/Platform/Lenovo/sm8250/tb371fc-min.fdf
+index 15c1b85..ed3026d 100644
+--- a/Platform/Lenovo/sm8250/tb371fc-min.fdf
++++ b/Platform/Lenovo/sm8250/tb371fc-min.fdf
+@@ -72,6 +72,8 @@ APRIORI DXE {
+   INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
+   INF MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
+   INF FatPkg/EnhancedFatDxe/Fat.inf
++  INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
++  INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
+   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
+ 
+ [FV.FVMAIN_COMPACT]
