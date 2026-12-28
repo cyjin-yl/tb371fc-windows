@@ -13,7 +13,7 @@ and gdisk. Set CACHE to reuse verified source downloads across builds.
 ```sh
 export QEMU=/absolute/path/to/qemu-system-aarch64
 work=/absolute/path/to/new-work
-JOBS=4 bash firmware/build.sh "$work"
+JOBS=4 bash firmware/build.sh "$work" --ufs
 timeout 90s bash firmware/run.sh "$work" probe
 ```
 
@@ -73,7 +73,13 @@ also uses that ID and GSI 297 but spans 0x14000 bytes. This SSDT gives the
 OS only the [modeled HCI](https://github.com/cyjin-yl/qemu-tb371fc/blob/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca/tb371fc/docs/ufs-sm8250.md) at 0x01d84000
 (length 0x3000) and SPI 265 (GSI 297, level high). The adjacent 0x1000-byte
 PHY is initialized by firmware. No PEP, ICE or vendor DXE is included.
-The standard build includes the [UFS boot path from #15](https://github.com/cyjin-yl/tb371fc-windows/pull/15).
+Pass `--ufs` to `firmware/build.sh` as shown above to boot from UFS.
+This profile applies the four driver and platform changes from the
+[storage patch](../storage/ufs-boot.patch) and keeps the general handoff
+probe. The single-argument build initializes the link and publishes the
+SSDT without enumerating LUNs. The [storage test](../storage/ufs-boot.sh)
+uses that build as its negative control before adding its own write probe.
+
 After link startup the firmware registers the standard 4 KiB HCI page with
 the EDK II non-discoverable MMIO adapter. UfsPciHcDxe, UfsPassThruDxe,
 ScsiBusDxe and ScsiDiskDxe expose Block I/O to the partition and FAT drivers.
