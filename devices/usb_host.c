@@ -33,10 +33,22 @@ static int clock_on(const struct tb_usb_io *io, uint32_t cmd, uint32_t branch)
     return wait_bits(io, branch, BIT31 | 1, 1);
 }
 
+static int usb2_phy_ready(const struct tb_usb_io *io)
+{
+    return (io->read32(GCC + 0x8c010) & (BIT31 | 1)) == 1 &&
+           !(io->read32(GCC + 0x12000) & 1) &&
+           (io->read32(HS_PHY + 0x3c) & 1) &&
+           !(io->read32(HS_PHY + 0x50) & 2);
+}
+
 /* The connector index is not the xHCI logical root port. USB3 and USB2
- * share the connector. Resolve USB2 from the Supported Protocol chain. */
+ * share the connector. The Supported Protocol capability remains readable
+ * during a USB2 PHY reset, so recheck the PHY at each handoff boundary. */
 uint32_t tb_usb2_port(const struct tb_usb_io *io)
 {
+    if ((io->read32(USB) & 255) != 0x40 || !usb2_phy_ready(io))
+        return 0;
+
     uint32_t max_ports = io->read32(USB + 4) >> 24;
     uint32_t offset = (io->read32(USB + 0x10) >> 16) * 4;
     while (offset >= 0x20 && offset <= 0x40 - 12) {
@@ -72,14 +84,14 @@ enum tb_usb_result tb_usb_host_init(const struct tb_usb_io *io)
     update(io, GCC + 0x12000, 1, 0); /* QUSB2PHY_PRIM_BCR */
     update(io, HS_PHY + 0x3c, 1, 1);
     update(io, HS_PHY + 0x50, 2, 0);
-    if (!(io->read32(HS_PHY + 0x3c) & 1) || (io->read32(HS_PHY + 0x50) & 2))
+    if (!usb2_phy_ready(io))
         return TB_USB_PHY;
     if (io->read32(GSNPSID) != 0x5533300a)
         return TB_USB_DWC3;
     update(io, GCTL, 3 << 12, 1 << 12);
     if (!wait_bits(io, GCTL, 3 << 12, 1 << 12))
         return TB_USB_ROLE;
-    if ((io->read32(USB) & 255) != 0x40 || !tb_usb2_port(io))
+    if (!tb_usb2_port(io))
         return TB_USB_XHCI;
     return TB_USB_READY;
 }

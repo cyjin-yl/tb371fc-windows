@@ -85,8 +85,7 @@ static int connected(const struct tb_usb_io *io)
 {
     uint32_t port = tb_usb2_port(io);
     if (port != 2 || (read32(USB + 0xc110) & 0x3000) != 0x1000 ||
-        (read32(USB) & 255) != 0x40 || (read32(USB + 0x40) & 3) ||
-        (read32(USB + 0x44) & 0x1805) != 1)
+        (read32(USB + 0x40) & 3) || (read32(USB + 0x44) & 0x1805) != 1)
         return -1;
     uint32_t state = read32(USB + 0x440 + (port - 1) * 16);
     if (!(state & (1u << 9)))
