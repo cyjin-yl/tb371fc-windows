@@ -52,6 +52,32 @@ pass a standalone FAT volume from `lab/prepare.py` as a synthetic disk set.
   The PE boot WIM stays whole and must fit the SD ESP. This tool never applies
   Windows to a partition or creates an installed-system BCD.
 
+## Boot an EFI application from UFS alone
+
+Use the [firmware lab prerequisites](../firmware/README.md) and a fresh build
+directory. The optional build registers the DT-checked UFS controller with
+EDK II after link startup. Its non-discoverable MMIO adapter, UFS PassThru,
+SCSI bus and disk drivers expose Block I/O to the existing partition and FAT
+drivers. The controller stays on the board MMIO path. No PCI device is added
+to QEMU. Firmware stops its request lists at ExitBootServices.
+
+```sh
+JOBS=4 bash storage/ufs-boot.sh /work/ufs-fw
+python3 storage/ufs_boot.py --work /work/ufs-fw --out /work/ufs-result \
+    --source /work/qemu --qemu /work/build/qemu-system-aarch64
+```
+
+The runner attaches only six fresh UFS LUNs. The link-only kernel must fail
+to find a filesystem. The second run must discover all six LUNs and execute
+`\\EFI\\BOOT\\BOOTAA64.EFI` on the LUN 0 GPT ESP. The test application changes
+a preallocated random 4096-byte file on its own boot volume. The host checks
+every byte after shutdown. The probe also checks ACPI, GOP, runtime variables
+and release of both request lists. Logs stay in the new private output directory.
+
+For a separate WinPE trial use `out/uefi.kernel` from this build and the
+private boot disk with the lab UFS transport. The disposable probe requires
+its own test file. It does not exercise Microsoft boot code or StorUFS.
+
 ## Verification boundaries
 
 ```sh
