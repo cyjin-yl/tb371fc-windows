@@ -43,6 +43,35 @@ The test builds a fresh pair of ARM64 applications and synthetic FAT volumes. It
 
 This lab path does not test the QCOM2597 role switch. The installed Windows Usb, Keyboard and Mouse checks below require the URS path and do not accept this fixed-host configuration as URS evidence.
 
+### Signed SD handoff
+
+This optional test exercises both EFI images on a protected synthetic SDCC2 card. Use the
+[SD-capable QEMU tree](https://github.com/cyjin-yl/qemu-tb371fc/tree/5ebbbb0a0a89fa816c265db0914a465973f775e0)
+from [#287](https://github.com/cyjin-yl/qemu-tb371fc/pull/287), built as above. It includes
+the [sdcc2-drive machine property](https://github.com/cyjin-yl/qemu-tb371fc/blob/5ebbbb0a0a89fa816c265db0914a465973f775e0/tb371fc/docs/sdcc2-empty-reference.md).
+Use a fresh private firmware work directory. The [board build script](https://github.com/cyjin-yl/tb371fc-mainline/blob/2dac663e9ed930393b50d8deaba7b7cccbe33936/uefi/build.sh)
+(BSD-2-Clause-Patent) creates disposable test keys and the GPT card. Install sbsigntool
+and gdisk alongside the firmware dependencies. Keep the keys, images and logs private.
+
+~~~sh
+set -eu
+umask 077
+work=/absolute/path/to/new-sd-work
+JOBS=4 bash firmware/build.sh "$work"
+builder="$work/mainline/uefi/build.sh"
+bash "$builder" keys "$work/test-keys"
+WORK="$work" JOBS=4 bash "$builder" build --qemu --keys "$work/test-keys"
+sh devices/handoff.sh "$QEMU" "$work" "$QSRC" --signed-sd "$work/test-keys" "$work/new-run"
+~~~
+
+The runner signs only its freshly built apps. It checks both FAT files, both read-only
+block nodes, the same SD GPT path for both images, XHC0 and guest shutdown. It repeats
+the empty boot after testing each HID, then requires an explicit firmware verification
+failure for an unsigned child on a second card. Card digests must stay unchanged.
+The new run directory retains per-boot command lines, UART output and QMP replies.
+This tests lab key enforcement only. Use separate firmware for Microsoft-only WinPE
+testing. Never chain this loader on a firmware profile that already publishes XHC0.
+
 ## Installed Windows ARM64
 
 Use an authorized private overlay and a separate host record for each boot. Require QMP confirmation of the tb371fc machine, firmware and QEMU hashes, boot volume, ACPI revision and matching run ID. The guest's LENOVO/TB371FC GTDT and interrupt checks are consistency checks. They cannot authenticate the emulator. The minimal CPU-only DSDT needs additional devices and working drivers before the corresponding probes can succeed.
