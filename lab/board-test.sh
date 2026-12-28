@@ -2,8 +2,8 @@
 # Run against a private tb371fc-min --qemu --keys build and its TEST keys.
 set -euo pipefail
 umask 077
-if [[ $# != 5 ]]; then
-    echo 'usage: bash board-test.sh QEMU FIRMWARE EDK2 TEST_KEYS NEW_OUTPUT' >&2
+if [[ $# != 5 && ( $# != 6 || $6 != --gop ) ]]; then
+    echo 'usage: bash board-test.sh QEMU FIRMWARE EDK2 TEST_KEYS NEW_OUTPUT [--gop]' >&2
     exit 2
 fi
 lab=$(cd "$(dirname "$0")" && pwd)
@@ -13,10 +13,17 @@ inc=$(realpath "$3/MdePkg/Include")
 keys=$(realpath "$4")
 mkdir -m 700 "$5"
 cd "$5"
-clang --target=aarch64-windows-msvc -std=c2x -ffreestanding -fshort-wchar -Wall -Werror \
-    -I"$inc" -I"$inc/AArch64" -c "$lab/probe.c" -o probe.obj
+cc=(clang --target=aarch64-windows-msvc -std=c2x -ffreestanding -fshort-wchar -Wall -Werror
+    -I"$inc" -I"$inc/AArch64" -c)
+objects=(probe.obj)
+if [[ ${6:-} == --gop ]]; then
+    "${cc[@]}" "$lab/gop.c" -o gop.obj
+    objects+=(gop.obj)
+    cc+=(-DTB_CHECK_GOP)
+fi
+"${cc[@]}" "$lab/probe.c" -o probe.obj
 lld-link /nodefaultlib /machine:arm64 /subsystem:efi_application /entry:Entry \
-    /out:probe.efi probe.obj
+    /out:probe.efi "${objects[@]}"
 sbsign --key "$keys/db.key" --cert "$keys/db.crt" --output signed.efi probe.efi
 sbverify --cert "$keys/db.crt" signed.efi
 

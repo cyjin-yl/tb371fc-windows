@@ -1,0 +1,51 @@
+--- a/MdeModulePkg/Bus/Sd/SdDxe/SdDxe.c
++++ b/MdeModulePkg/Bus/Sd/SdDxe/SdDxe.c
+@@ -10,6 +10,7 @@
+ **/
+ 
+ #include "SdDxe.h"
++#include <Protocol/PciIo.h>
+ 
+ //
+ // SdDxe Driver Binding Protocol Instance
+@@ -192,6 +193,8 @@
+   UINT32      CSize;
+   UINT32      CSizeMul;
+   UINT32      ReadBlLen;
++  EFI_PCI_IO_PROTOCOL  *PciIo;
++  UINT32               PresentState;
+ 
+   //
+   // Deselect the device to force it enter stby mode.
+@@ -246,6 +249,21 @@
+     Capacity                 = MultU64x32 ((UINT64)CSize, SIZE_512KB);
+   }
+ 
++  // TB371FC wires its only SD slot through NonDiscoverablePciDeviceDxe.
++  // Like SdMmcPciHcDxe, use the slot's BAR. SDHCI Present State bit 19
++  // is the switch pin level: low means protected, independent of the CSD.
++  Status = gBS->HandleProtocol (Device->Private->Controller, &gEfiPciIoProtocolGuid, (VOID **)&PciIo);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = PciIo->Mem.Read (PciIo, EfiPciIoWidthUint32, Device->Slot, 0x24, 1, &PresentState);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Device->BlockMedia.ReadOnly = ((PresentState & BIT19) == 0) || Csd->PermWriteProtect || Csd->TmpWriteProtect;
++  DEBUG ((DEBUG_INFO, "SDCC2: PresentState=0x%x ReadOnly=%u\n", PresentState, Device->BlockMedia.ReadOnly));
+   Device->BlockIo.Media               = &Device->BlockMedia;
+   Device->BlockIo2.Media              = &Device->BlockMedia;
+   Device->BlockMedia.IoAlign          = Device->Private->PassThru->IoAlign;
+--- a/MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
++++ b/MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
+@@ -53,6 +53,7 @@
+   DebugLib
+ 
+ [Protocols]
++  gEfiPciIoProtocolGuid                       ## CONSUMES
+   gEfiSdMmcPassThruProtocolGuid                ## TO_START
+   gEfiBlockIoProtocolGuid                      ## BY_START
+   gEfiBlockIo2ProtocolGuid                     ## BY_START
