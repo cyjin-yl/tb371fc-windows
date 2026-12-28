@@ -34,10 +34,7 @@ enter:
     msr fpsr, xzr
     bl measure
     cbnz w0, failed
-done:
     b done
-failed:
-    b failed
 
 // One post-indexed load, one replaceable site and one store per iteration.
 // The only two foreign sites are at function +4, with the island at +24.
@@ -109,6 +106,16 @@ sync_el0:
     ldp x0, x1, [sp]
     add sp, sp, #176
     eret
+
+// Keep TCG stop breakpoints on a page separate from all timed code.
+.pushsection .text.stop, "ax"
+.balign 4096
+done:
+    b done
+failed:
+    b failed
+.balign 4096
+.popsection
 
 .bss
 .balign 65536
