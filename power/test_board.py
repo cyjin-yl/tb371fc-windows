@@ -73,6 +73,12 @@ class BoardTest(unittest.TestCase):
                 self.assertEqual(gauge.ma, 1250)
                 self.assertEqual(r.rb(CHGR, 0x61), expected)
                 r.step(10_000_000_000)
+            r.pin(0, False)
+            controller.sample(5000, 3000)
+            self.assert_cut(r)
+            r.pin(0, True)
+            self.assertEqual(controller.sample(5000, 3000)[1].fcc_ma, 500)
+            self.assertEqual(r.rb(CHGR, 0x61), 10)
 
     def test_fault_interlocks(self):
         for case in (dict(temp=3182), dict(temp=2730), dict(mv=4451)):
