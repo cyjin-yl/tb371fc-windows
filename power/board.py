@@ -93,7 +93,9 @@ class Controller:
             gauge = read_gauge(r)
             charger = read_charger(r)
             now = r.last_clock / 1e9
-            if self.enabled and charger.status == 7 and charger.plugged:
+            # Losing VBUS alone leaves CHGR_EN set on this model. A watchdog
+            # bite clears it even if we first sample after the cable came out.
+            if self.enabled and charger.status == 7:
                 limits = self.policy.fault(now, "unexpected charger shutdown")
             else:
                 limits = self.policy.update(now, gauge, charger, contract_mv, contract_ma)

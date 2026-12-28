@@ -8,7 +8,7 @@ import unittest
 
 from test_board import board
 from test_spmi_pdc_route import RouteRig
-from test_usb_reference import USBRig
+from test_usb_reference import CHGR, DCDC, MISC, USBIN, USBRig
 
 
 def run_aml(r, commands, pin_changes=()):
@@ -61,6 +61,38 @@ class EventRig(USBRig, RouteRig):
 
 
 class BatteryTable(unittest.TestCase):
+    def test_watchdog_holdoff_across_unplug(self):
+        for unplug_first in (False, True):
+            with self.subTest(unplug_first=unplug_first), board() as (r, controller):
+                controller.sample(5000, 1500)
+                self.assertEqual(r.rb(CHGR, 0x42), 1)
+                # Arm the modeled SMB5 watchdog, then advance through its
+                # snarl, bark and bite deadlines without sampling in between.
+                r.wb(MISC, 0x53, 0x80)
+                r.wb(MISC, 0x51, 0x42)
+                for ns in (62_500_000, 16_000_000_000, 1_000_000_000):
+                    r.step(ns)
+                self.assertEqual((r.rb(CHGR, 6), r.rb(CHGR, 0x42)), (7, 0))
+                if unplug_first:
+                    r.pin(0, False)
+                self.assertEqual(controller.sample(5000, 1500)[1].reason,
+                                 "unexpected charger shutdown")
+                if not unplug_first:
+                    r.pin(0, False)
+                r.wb(MISC, 0x51, 0)
+                r.pin(0, True)
+                r.step(59_000_000_000)
+                self.assertEqual(controller.sample(5000, 1500)[1].reason, "holdoff")
+                self.assertEqual((r.rb(CHGR, 0x42), r.rb(USBIN, 0x40), r.rb(DCDC, 0x0b)),
+                                 (0, 1, 0x40))
+                query = r"execute \_SB.AC0._PSR"
+                self.assertEqual(integers(run_aml(r, query), "AC0._PSR"), [0])
+                r.step(1_000_000_000)
+                self.assertEqual(controller.sample(5000, 1500)[1].reason, "charging allowed")
+                self.assertEqual((r.rb(CHGR, 0x42), r.rb(USBIN, 0x40), r.rb(DCDC, 0x0b)),
+                                 (1, 0, 0x11))
+                self.assertEqual(integers(run_aml(r, query), "AC0._PSR"), [1])
+
     def test_battery_and_vbus_events(self):
         with board(rig=EventRig) as (r, _):
             # Only the GIC distributor belongs to the simulated OS here.
