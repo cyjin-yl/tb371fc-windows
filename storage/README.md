@@ -55,8 +55,16 @@ pass a standalone FAT volume from `lab/prepare.py` as a synthetic disk set.
 ## Boot an EFI application from UFS alone
 
 Use the [firmware lab prerequisites](../firmware/README.md) and a fresh build
-directory. The optional build registers the DT-checked UFS controller with
-EDK II after link startup. Its non-discoverable MMIO adapter, UFS PassThru,
+directory. The wrapper checks UFS registration and all four drivers in the
+generated DSC and FDF. With built-in UFS it keeps the firmware implementation
+and temporarily omits those drivers from the control firmware volume. On a
+link-only baseline it saves the original kernel and adds the drivers in the
+private build. A partial stack stops the build. With built-in drivers, Git
+applies only the two probe files from `ufs-boot.patch`. Both paths keep the
+ESP write test confined to the private test application.
+
+The boot kernel registers the DT-checked UFS controller with EDK II after
+link startup. Its non-discoverable MMIO adapter, UFS PassThru,
 SCSI bus and disk drivers expose Block I/O to the existing partition and FAT
 drivers. The controller stays on the board MMIO path. No PCI device is added
 to QEMU. Firmware stops its request lists at ExitBootServices.
