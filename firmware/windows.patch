@@ -132,3 +132,124 @@ index 15c1b85..ed3026d 100644
    INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
  
  [FV.FVMAIN_COMPACT]
+--- a/Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.c
++++ b/Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.c
+@@ -25,10 +25,12 @@
+ #include <Library/BaseLib.h>
+ #include <Library/BaseMemoryLib.h>
+ #include <Library/DebugLib.h>
++#include <Library/HobLib.h>
+ #include <Library/IoLib.h>
+ #include <Library/NonDiscoverableDeviceRegistrationLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+ #include <Protocol/SdMmcOverride.h>
++#include <libfdt.h>
+ 
+ /* SM8250 GCC SDCC2 registers (base 0x00100000) */
+ #define GCC_SDCC2_BCR             0x00114000ULL
+@@ -213,11 +215,7 @@
+     return Status;
+   }
+ 
+-  /*
+-   * Enable the AHB interface clock first and verify CLK_OFF clears.
+-   * On QEMU without sdcc2-reference=on, CLK_OFF remains set so we skip
+-   * cleanly without touching the unmapped 0x08804000 window.
+-   */
++  /* Check clock readiness only. USB can expose GCC without SDCC2. */
+   MmioOr32 (GCC_SDCC2_AHB_CBCR, GCC_CBCR_CLK_ENABLE);
+   Status = PollRegisterClear (GCC_SDCC2_AHB_CBCR, GCC_CBCR_CLK_OFF, POLL_TIMEOUT_US);
+   if (EFI_ERROR (Status)) {
+@@ -374,6 +372,54 @@
+   SdhciMsmHandlePowerIrq ();
+ }
+ 
++// BootLoaderDataDxe publishes the configuration table later. Use the DT
++// already checked and handed off by MemoryInitLib, before any clock writes.
++STATIC
++BOOLEAN
++Sdcc2Present (VOID)
++{
++  VOID          *Hob;
++  CONST VOID    *Fdt;
++  CONST CHAR8   *State;
++  CONST fdt32_t *Reg;
++  INT32         Soc, Node, Len;
++
++  Hob = GetFirstGuidHob (&gTb371fcFdtHobGuid);
++  if (Hob == NULL) {
++    return FALSE;
++  }
++
++  Fdt = (CONST VOID *)(UINTN)*(UINT64 *)GET_GUID_HOB_DATA (Hob);
++  if (fdt_node_check_compatible (Fdt, 0, "qemu,tb371fc") != 0) {
++    return FALSE;
++  }
++
++  Soc = fdt_path_offset (Fdt, "/soc");
++  if ((Soc < 0) || (fdt_address_cells (Fdt, Soc) != 2) || (fdt_size_cells (Fdt, Soc) != 2)) {
++    return FALSE;
++  }
++
++  Node = fdt_subnode_offset (Fdt, Soc, "sdhci@8804000");
++  if ((Node < 0) || (fdt_node_check_compatible (Fdt, Node, "qcom,sdhci-msm-v5") != 0)) {
++    return FALSE;
++  }
++
++  State = fdt_getprop (Fdt, Node, "status", &Len);
++  if (State == NULL) {
++    if (Len != -FDT_ERR_NOTFOUND) {
++      return FALSE;
++    }
++  } else if (!(((Len == sizeof ("okay")) && (CompareMem (State, "okay", Len) == 0)) ||
++               ((Len == sizeof ("ok")) && (CompareMem (State, "ok", Len) == 0)))) {
++    return FALSE;
++  }
++
++  Reg = fdt_getprop (Fdt, Node, "reg", &Len);
++  return (Reg != NULL) && (Len == 4 * sizeof (*Reg)) &&
++         (Reg[0] == 0) && (fdt32_to_cpu (Reg[1]) == SDCC2_BASE) &&
++         (Reg[2] == 0) && (fdt32_to_cpu (Reg[3]) == SDCC2_SIZE);
++}
++
+ EFI_STATUS
+ EFIAPI
+ SdhciMsmEntry (
+@@ -385,6 +431,11 @@
+   UINT16      HostVer;
+   UINT32      MciVer;
+ 
++  if (!Sdcc2Present ()) {
++    DEBUG ((DEBUG_INFO, "SdhciMsm: no enabled SDCC2 resource in DT, skipping probe\n"));
++    return EFI_SUCCESS;
++  }
++
+   Status = SdhciMsmEnableClocks ();
+   if (EFI_ERROR (Status)) {
+     return EFI_SUCCESS;
+--- a/Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
++++ b/Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
+@@ -13,11 +13,15 @@
+ [Packages]
+   MdePkg/MdePkg.dec
+   MdeModulePkg/MdeModulePkg.dec
++  EmbeddedPkg/EmbeddedPkg.dec
++  Platform/Lenovo/sm8250/tb371fc-min/Tb371fcMin.dec
+ 
+ [LibraryClasses]
+   BaseLib
+   BaseMemoryLib
+   DebugLib
++  FdtLib
++  HobLib
+   IoLib
+   NonDiscoverableDeviceRegistrationLib
+   UefiBootServicesTableLib
+@@ -28,6 +32,7 @@
+ 
+ [Guids]
+   gEfiEventExitBootServicesGuid
++  gTb371fcFdtHobGuid
+ 
+ [Depex]
+   TRUE

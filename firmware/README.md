@@ -38,6 +38,13 @@ TB-PROBE ACPI SMBIOS3 GOP verified
 TB-PROBE ExitBootServices runtime variables verified
 ```
 
+SD boots require a board DT that describes the enabled SDCC2 host at
+`/soc/sdhci@8804000` (`qcom,sdhci-msm-v5`, `reg = <0 0x08804000 0 0x1000>`).
+The driver checks the DT before enabling clocks or accessing the host.
+An empty slot still permits controller discovery. With a missing or disabled
+node the driver skips SD and leaves UFS and RAM boot available. Older QEMU
+builds including `8c3f2173` omit this node even with `sdcc2-reference=on`.
+
 For a private raw power-of-two SD image containing a GPT FAT32 ESP, use the
 following invocation. The boot manager loads `\EFI\BOOT\BOOTAA64.EFI`.
 Include the actual ARM64 boot manager, BCD and all referenced files in the
