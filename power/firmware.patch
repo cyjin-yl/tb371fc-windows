@@ -1,14 +1,8 @@
 --- build.sh
 +++ build.sh
-@@ -51,7 +51,7 @@
- mkdir "$min/Probe"
- cp "$here/Probe.c" "$here/Probe.inf" "$min/Probe/"
- cp "$here/Windows.c" "$here/Ufs.c" "$min/BootManagerLib/"
+@@ -54 +54 @@
 -for table in Dsdt Ufs; do
 +for table in Dsdt Ufs TbPower; do
-     iasl -we -p "$work/$table" "$here/$table.asl"
-     od -An -v -tu1 "$work/$table.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/$table.inc"
- done
 --- Windows.c
 +++ Windows.c
 @@ -171,6 +171,10 @@
