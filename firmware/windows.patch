@@ -46,10 +46,10 @@ index 80e5924..b087f3a 100644
      gBS->SignalEvent (Event);
      gBS->CloseEvent (Event);
 diff --git a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
-index 52d737a..28f98a5 100644
+index 52d737a..edc1f84 100644
 --- a/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
 +++ b/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib/BootManagerLib.inf
-@@ -9,15 +9,22 @@
+@@ -9,17 +9,25 @@
  
  [Sources]
    BootManagerLib.c
@@ -71,8 +71,11 @@ index 52d737a..28f98a5 100644
 +  TimerLib
    DebugLib
    DevicePathLib
++  NonDiscoverableDeviceRegistrationLib
    MemoryAllocationLib
-@@ -32,11 +39,14 @@
+   SecureBootVariableLib
+   SecureBootVariableProvisionLib
+@@ -32,11 +40,15 @@
    gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
  
  [Protocols]
@@ -85,10 +88,11 @@ index 52d737a..28f98a5 100644
  
  [Guids]
 +  gFdtTableGuid
++  gEfiEventExitBootServicesGuid
    gEfiEndOfDxeEventGroupGuid
    gEfiGlobalVariableGuid
 diff --git a/Platform/Lenovo/sm8250/tb371fc-min.dsc b/Platform/Lenovo/sm8250/tb371fc-min.dsc
-index 4fe40de..d4e275a 100644
+index 4fe40de..2e00198 100644
 --- a/Platform/Lenovo/sm8250/tb371fc-min.dsc
 +++ b/Platform/Lenovo/sm8250/tb371fc-min.dsc
 @@ -42,12 +42,17 @@
@@ -111,7 +115,26 @@ index 4fe40de..d4e275a 100644
    gArmTokenSpaceGuid.PcdGicDistributorBase|0x17a00000
    gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x17a60000
    gEmbeddedTokenSpaceGuid.PcdPrePiStackBase|0x9ff90000
-@@ -263,4 +268,7 @@
+@@ -144,6 +149,7 @@
+   HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf
+   DxeServicesLib|MdePkg/Library/DxeServicesLib/DxeServicesLib.inf
+   DxeServicesTableLib|MdePkg/Library/DxeServicesTableLib/DxeServicesTableLib.inf
++  UefiScsiLib|MdePkg/Library/UefiScsiLib/UefiScsiLib.inf
+   NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
+   ExtractGuidedSectionLib|EmbeddedPkg/Library/PrePiExtractGuidedSectionLib/PrePiExtractGuidedSectionLib.inf
+   PrePiLib|EmbeddedPkg/Library/PrePiLib/PrePiLib.inf
+@@ -255,6 +261,10 @@
+   # storage: SDCC2 microSD (pure source) and boot-image ramdisk
+   Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
+   MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
++  MdeModulePkg/Bus/Pci/UfsPciHcDxe/UfsPciHcDxe.inf
++  MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
++  MdeModulePkg/Bus/Scsi/ScsiBusDxe/ScsiBusDxe.inf
++  MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf
+   MdeModulePkg/Bus/Pci/SdMmcPciHcDxe/SdMmcPciHcDxe.inf
+   MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
+   Platform/Lenovo/sm8250/tb371fc-min/BootLoaderDataDxe/BootLoaderDataDxe.inf
+@@ -263,4 +273,7 @@
    MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
    FatPkg/EnhancedFatDxe/Fat.inf
  
@@ -120,10 +143,21 @@ index 4fe40de..d4e275a 100644
 +  Platform/Lenovo/sm8250/tb371fc-min/Probe/Probe.inf
    MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
 diff --git a/Platform/Lenovo/sm8250/tb371fc-min.fdf b/Platform/Lenovo/sm8250/tb371fc-min.fdf
-index 15c1b85..ed3026d 100644
+index 15c1b85..940848b 100644
 --- a/Platform/Lenovo/sm8250/tb371fc-min.fdf
 +++ b/Platform/Lenovo/sm8250/tb371fc-min.fdf
-@@ -72,6 +72,8 @@ APRIORI DXE {
+@@ -65,6 +65,10 @@
+   INF MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf
+   INF Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
+   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
++  INF MdeModulePkg/Bus/Pci/UfsPciHcDxe/UfsPciHcDxe.inf
++  INF MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
++  INF MdeModulePkg/Bus/Scsi/ScsiBusDxe/ScsiBusDxe.inf
++  INF MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf
+   INF MdeModulePkg/Bus/Pci/SdMmcPciHcDxe/SdMmcPciHcDxe.inf
+   INF MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
+   INF Platform/Lenovo/sm8250/tb371fc-min/BootLoaderDataDxe/BootLoaderDataDxe.inf
+@@ -72,6 +76,8 @@
    INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
    INF MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
    INF FatPkg/EnhancedFatDxe/Fat.inf

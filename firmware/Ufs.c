@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Only for the generated qemu,tb371fc DT. No LU access or DMA programming.
+// Only for the generated qemu,tb371fc DT. UfsPassThruDxe owns DMA.
 #include <PiDxe.h>
+#include <Library/NonDiscoverableDeviceRegistrationLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Guid/EventGroup.h>
 #include <Guid/Fdt.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
@@ -122,9 +125,30 @@ MatchesNode (VOID *Fdt, INT32 Node, CONST CHAR8 *Compatible, UINT32 Base, UINT32
          (Reg[2] == 0) && (fdt32_to_cpu (Reg[3]) == Size);
 }
 
+// Boot Services memory containing the DXE request lists will be reclaimed.
+STATIC
+VOID
+EFIAPI
+StopUfsDma (EFI_EVENT Event, VOID *Context)
+{
+  MmioWrite32 (HOST + 0x24, 0);
+  MmioWrite32 (HOST + 0x60, 0);
+  MmioWrite32 (HOST + 0x80, 0);
+  if ((MmioRead32 (HOST + 0x58) != 0) || (MmioRead32 (HOST + 0x78) != 0)) {
+    // Cancel outstanding requests before the OS can reuse their buffers.
+    MmioWrite32 (HCE, 0);
+  }
+  MmioWrite32 (HOST + 0x50, 0);
+  MmioWrite32 (HOST + 0x54, 0);
+  MmioWrite32 (HOST + 0x70, 0);
+  MmioWrite32 (HOST + 0x74, 0);
+  MmioWrite32 (IS, MmioRead32 (IS));
+}
+
 EFI_STATUS
 InstallUfs (EFI_ACPI_TABLE_PROTOCOL *Acpi)
 {
+  EFI_EVENT     Event;
   VOID          *Fdt;
   INT32         Host, Phy, Len;
   CONST fdt32_t *Irq;
@@ -155,5 +179,24 @@ InstallUfs (EFI_ACPI_TABLE_PROTOCOL *Acpi)
   if (EFI_ERROR (Status)) {
     return Status;
   }
-  return Acpi->InstallAcpiTable (Acpi, UfsSsdt, sizeof (UfsSsdt), &Key);
+  Status = Acpi->InstallAcpiTable (Acpi, UfsSsdt, sizeof (UfsSsdt), &Key);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL, TPL_NOTIFY, StopUfsDma, NULL,
+                  &gEfiEventExitBootServicesGuid, &Event
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  // EDK II needs only the standard UFSHCI page, not the vendor registers.
+  Status = RegisterNonDiscoverableMmioDevice (
+             NonDiscoverableDeviceTypeUfs, NonDiscoverableDeviceDmaTypeNonCoherent,
+             NULL, NULL, 1, (UINTN)HOST, (UINTN)0x1000
+             );
+  if (EFI_ERROR (Status)) {
+    gBS->CloseEvent (Event);
+  }
+  return Status;
 }

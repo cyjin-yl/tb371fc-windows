@@ -73,12 +73,31 @@ also uses that ID and GSI 297 but spans 0x14000 bytes. This SSDT gives the
 OS only the [modeled HCI](https://github.com/cyjin-yl/qemu-tb371fc/blob/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca/tb371fc/docs/ufs-sm8250.md) at 0x01d84000
 (length 0x3000) and SPI 265 (GSI 297, level high). The adjacent 0x1000-byte
 PHY is initialized by firmware. No PEP, ICE or vendor DXE is included.
-The OS owns request lists and DMA. Firmware leaves the SMMU reset policy
-unchanged and submits no UFS I/O. UFS is not a firmware boot device.
-For the six-LUN profile use [lab #2](https://github.com/cyjin-yl/tb371fc-windows/pull/2)
-with [storage #4](https://github.com/cyjin-yl/tb371fc-windows/pull/4) and the
-firmware built here. Confirm the UFS0 SSDT checkpoint separately from
-Windows driver binding and disk I/O.
+The standard build includes the [UFS boot path from #15](https://github.com/cyjin-yl/tb371fc-windows/pull/15).
+After link startup the firmware registers the standard 4 KiB HCI page with
+the EDK II non-discoverable MMIO adapter. UfsPciHcDxe, UfsPassThruDxe,
+ScsiBusDxe and ScsiDiskDxe expose Block I/O to the partition and FAT drivers.
+No PCI bus is added to the machine. At ExitBootServices the firmware stops
+both request lists and clears their addresses before the OS takes over DMA.
+The SMMU reset policy is unchanged.
+
+To boot without an SD card or initrd, supply a private raw LUN 0 with a
+4Kn GPT and a FAT ESP containing `\EFI\BOOT\BOOTAA64.EFI` and its boot files.
+The launcher opens both block layers read-only. Use disposable writable
+storage for installation or write tests.
+
+```sh
+timeout 300s bash firmware/run.sh "$work" ufs /private/lun0.raw
+```
+
+The base build has no enrolled keys. For MicrosoftOnly, run
+`bash lab/microsoft.sh "$work" "$archive"` on the fresh build with the
+[Microsoft AArch64 Secure Boot archive](https://github.com/microsoft/secureboot_objects/releases/tag/v1.7.2)
+specified by that script. Use its rebuilt `out/uefi.kernel` with the same
+launcher or `lab/capture.py --transport ufs`. Keep test keys in a separate
+build. Check Secure Boot, the UFS device and GPT partition path, and entry
+into the signed image separately from Windows driver binding and disk I/O.
+See [storage](../storage/README.md) for the six-LUN layout.
 
 The source-only SDCC2 driver stops at ExitBootServices. Continued access from
 Windows needs an OS storage path or a fully loaded RAM disk. The in-memory
