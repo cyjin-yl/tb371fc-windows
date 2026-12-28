@@ -1,0 +1,12 @@
+--- Probe.c
++++ Probe.c
+@@ -16,2 +16,3 @@
+ #include <Library/UefiRuntimeServicesTableLib.h>
++#include "cnt.h"
+ #include <Protocol/GraphicsOutput.h>
+@@ -165,4 +166,5 @@
+          (Gop->Mode->FrameBufferBase == 0x9c000000) && (Gop->Mode->FrameBufferSize == 11776 * 1840));
+   CHECK (!EFI_ERROR (gRT->SetVariable (L"TbProbe", &Guid, Attributes, sizeof (Value), &Value)));
++  CHECK (!EFI_ERROR (BenchmarkCount ()));
+   UART ("TB-PROBE ACPI SMBIOS3 GOP verified\r\n");
+   Size = 0;
