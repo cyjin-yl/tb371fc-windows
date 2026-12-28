@@ -1,0 +1,192 @@
+--- a/tb371fc-min/BootManagerLib/Ufs.c
++++ b/tb371fc-min/BootManagerLib/Ufs.c
+@@ -1,5 +1,8 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+-// Only for the generated qemu,tb371fc DT. No LU access or DMA programming.
++// Only for the generated qemu,tb371fc DT. UfsPassThruDxe owns DMA.
+ #include <PiDxe.h>
++#include <Library/NonDiscoverableDeviceRegistrationLib.h>
++#include <Library/UefiBootServicesTableLib.h>
++#include <Guid/EventGroup.h>
+ #include <Guid/Fdt.h>
+ #include <Library/BaseMemoryLib.h>
+@@ -123,7 +126,28 @@
+ }
+ 
++// Boot Services memory containing the DXE request lists will be reclaimed.
++STATIC
++VOID
++EFIAPI
++StopUfsDma (EFI_EVENT Event, VOID *Context)
++{
++  MmioWrite32 (HOST + 0x24, 0);
++  MmioWrite32 (HOST + 0x60, 0);
++  MmioWrite32 (HOST + 0x80, 0);
++  if ((MmioRead32 (HOST + 0x58) != 0) || (MmioRead32 (HOST + 0x78) != 0)) {
++    // Cancel outstanding requests before the OS can reuse their buffers.
++    MmioWrite32 (HCE, 0);
++  }
++  MmioWrite32 (HOST + 0x50, 0);
++  MmioWrite32 (HOST + 0x54, 0);
++  MmioWrite32 (HOST + 0x70, 0);
++  MmioWrite32 (HOST + 0x74, 0);
++  MmioWrite32 (IS, MmioRead32 (IS));
++}
++
+ EFI_STATUS
+ InstallUfs (EFI_ACPI_TABLE_PROTOCOL *Acpi)
+ {
++  EFI_EVENT     Event;
+   VOID          *Fdt;
+   INT32         Host, Phy, Len;
+@@ -156,4 +180,18 @@
+     return Status;
+   }
+-  return Acpi->InstallAcpiTable (Acpi, UfsSsdt, sizeof (UfsSsdt), &Key);
++  Status = Acpi->InstallAcpiTable (Acpi, UfsSsdt, sizeof (UfsSsdt), &Key);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++  Status = gBS->CreateEventEx (
++                  EVT_NOTIFY_SIGNAL, TPL_NOTIFY, StopUfsDma, NULL,
++                  &gEfiEventExitBootServicesGuid, &Event
++                  );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++  return RegisterNonDiscoverableMmioDevice (
++           NonDiscoverableDeviceTypeUfs, NonDiscoverableDeviceDmaTypeNonCoherent,
++           NULL, NULL, 1, (UINTN)HOST, (UINTN)0x1000
++           );
+ }
+--- a/tb371fc-min/BootManagerLib/BootManagerLib.inf
++++ b/tb371fc-min/BootManagerLib/BootManagerLib.inf
+@@ -28,4 +28,5 @@
+   DebugLib
+   DevicePathLib
++  NonDiscoverableDeviceRegistrationLib
+   MemoryAllocationLib
+   SecureBootVariableLib
+@@ -49,4 +50,5 @@
+ [Guids]
+   gFdtTableGuid
++  gEfiEventExitBootServicesGuid
+   gEfiEndOfDxeEventGroupGuid
+   gEfiGlobalVariableGuid
+--- a/tb371fc-min.dsc
++++ b/tb371fc-min.dsc
+@@ -150,4 +150,5 @@
+   DxeServicesLib|MdePkg/Library/DxeServicesLib/DxeServicesLib.inf
+   DxeServicesTableLib|MdePkg/Library/DxeServicesTableLib/DxeServicesTableLib.inf
++  UefiScsiLib|MdePkg/Library/UefiScsiLib/UefiScsiLib.inf
+   NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
+   ExtractGuidedSectionLib|EmbeddedPkg/Library/PrePiExtractGuidedSectionLib/PrePiExtractGuidedSectionLib.inf
+@@ -261,4 +262,8 @@
+   Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
+   MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
++  MdeModulePkg/Bus/Pci/UfsPciHcDxe/UfsPciHcDxe.inf
++  MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
++  MdeModulePkg/Bus/Scsi/ScsiBusDxe/ScsiBusDxe.inf
++  MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf
+   MdeModulePkg/Bus/Pci/SdMmcPciHcDxe/SdMmcPciHcDxe.inf
+   MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
+--- a/tb371fc-min.fdf
++++ b/tb371fc-min.fdf
+@@ -66,4 +66,8 @@
+   INF Platform/Lenovo/sm8250/tb371fc-min/SdhciMsmDxe/SdhciMsmDxe.inf
+   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
++  INF MdeModulePkg/Bus/Pci/UfsPciHcDxe/UfsPciHcDxe.inf
++  INF MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
++  INF MdeModulePkg/Bus/Scsi/ScsiBusDxe/ScsiBusDxe.inf
++  INF MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf
+   INF MdeModulePkg/Bus/Pci/SdMmcPciHcDxe/SdMmcPciHcDxe.inf
+   INF MdeModulePkg/Bus/Sd/SdDxe/SdDxe.inf
+--- a/tb371fc-min/Probe/Probe.c
++++ b/tb371fc-min/Probe/Probe.c
+@@ -9,4 +9,5 @@
+ #include <Library/BaseLib.h>
+ #include <Library/BaseMemoryLib.h>
++#include <Library/IoLib.h>
+ #include <Library/DebugLib.h>
+ #include <Library/MemoryAllocationLib.h>
+@@ -16,4 +17,7 @@
+ #include <Library/UefiRuntimeServicesTableLib.h>
+ #include <Protocol/GraphicsOutput.h>
++#include <Protocol/BlockIo.h>
++#include <Protocol/LoadedImage.h>
++#include <Protocol/SimpleFileSystem.h>
+ 
+ #define CHECK(Test) do { if (!(Test)) { \
+@@ -143,4 +147,37 @@
+ #define UART(Text) SerialPortWrite ((UINT8 *)(Text), sizeof (Text) - 1)
+ 
++// Only the disposable UFS test ESP has this preallocated challenge file.
++STATIC
++EFI_STATUS
++CheckEsp (EFI_HANDLE Image)
++{
++  EFI_LOADED_IMAGE_PROTOCOL        *Loaded;
++  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
++  EFI_BLOCK_IO_PROTOCOL            *Io;
++  EFI_FILE_PROTOCOL                *Root, *File;
++  UINT8                            Data[4096];
++  UINTN                            Size;
++
++  CHECK (!EFI_ERROR (gBS->HandleProtocol (Image, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)));
++  CHECK (!EFI_ERROR (gBS->HandleProtocol (Loaded->DeviceHandle, &gEfiBlockIoProtocolGuid, (VOID **)&Io)));
++  CHECK (Io->Media->LogicalPartition && (Io->Media->BlockSize == sizeof (Data)));
++  CHECK (!EFI_ERROR (gBS->HandleProtocol (Loaded->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)));
++  CHECK (!EFI_ERROR (Fs->OpenVolume (Fs, &Root)));
++  CHECK (!EFI_ERROR (Root->Open (Root, &File, L"UFS.TEST", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)));
++  Size = sizeof (Data);
++  CHECK (!EFI_ERROR (File->Read (File, &Size, Data)) && (Size == sizeof (Data)));
++  CHECK (CompareMem (Data, "TB371FC-UFS-TEST", 16) == 0);
++  for (UINTN Index = 0; Index < Size; Index++) {
++    Data[Index] ^= 0xff;
++  }
++  CHECK (!EFI_ERROR (File->SetPosition (File, 0)));
++  CHECK (!EFI_ERROR (File->Write (File, &Size, Data)) && (Size == sizeof (Data)));
++  CHECK (!EFI_ERROR (File->Flush (File)));
++  CHECK (!EFI_ERROR (File->Close (File)));
++  CHECK (!EFI_ERROR (Root->Close (Root)));
++  UART ("TB-PROBE 4Kn ESP file written\r\n");
++  return EFI_SUCCESS;
++}
++
+ EFI_STATUS
+ EFIAPI
+@@ -156,4 +193,5 @@
+   UINTN Key, DescSize, Size, Capacity;
+ 
++  CHECK (!EFI_ERROR (CheckEsp (Image)));
+   CHECK (!EFI_ERROR (CheckAcpi ()));
+   CHECK (!EFI_ERROR (CheckSmbios ()));
+@@ -182,4 +220,13 @@
+ 
+   if (!EFI_ERROR (Status)) {
++    // Neither transfer nor task management lists may retain firmware RAM.
++    STATIC CONST UINTN Offsets[] = { 0x50, 0x54, 0x58, 0x60, 0x70, 0x74, 0x78, 0x80 };
++    for (UINTN Index = 0; Index < ARRAY_SIZE (Offsets); Index++) {
++      if (MmioRead32 (0x01d84000 + Offsets[Index]) != 0) {
++        UART ("TB-PROBE UFS request list still live\r\n");
++        CpuDeadLoop ();
++      }
++    }
++    UART ("TB-PROBE UFS lists released\r\n");
+     Value = 0;
+     Size = sizeof (Value);
+--- a/tb371fc-min/Probe/Probe.inf
++++ b/tb371fc-min/Probe/Probe.inf
+@@ -18,4 +18,5 @@
+   BaseMemoryLib
+   DebugLib
++  IoLib
+   MemoryAllocationLib
+   SerialPortLib
+@@ -31,3 +32,6 @@
+ 
+ [Protocols]
++  gEfiBlockIoProtocolGuid
++  gEfiLoadedImageProtocolGuid
++  gEfiSimpleFileSystemProtocolGuid
+   gEfiGraphicsOutputProtocolGuid
