@@ -38,6 +38,27 @@ without either input option. Check the 2023 CA, dbx, Secure Boot, SD read-only
 report, actual EFI handoff and a Windows Setup frame. The model does not
 verify the firmware itself. Keep all binaries, keys, logs and captures private.
 
+## UFS with the TBPOWER table
+
+Use `--power` with firmware that publishes the TBPOWER SSDT. It selects
+MM8013, the SPMI reference profile and USB reference clocks. It adds no USB
+input devices. Both `--power` and `--usb-hid` require `sdcc2-reference=on`,
+even with no SD card. With USB clocks running SdhciMsmDxe reads HOST_VERSION
+at 0x088040fe. Omitting the host causes a synchronous external abort.
+The launcher checks these board properties through QMP before continuing.
+
+Use the [power profile](../power/TbPower.asl) and the UFS DXE stack in the
+same firmware. Keep the regular USB input profile separate unless the
+firmware also publishes XHC0. Enabling board options does not install AML.
+
+With `--transport ufs` pin a read-only LUN 0 image. With
+`--transport synthetic-ufs` pin the initial writable lun0.raw from the
+six-disk builder and set PYTHONPATH to its checkout. In both cases keep
+the SD host empty. Require only the expected UFS nodes in QMP, no SD
+backend and no initrd. Check the GPT boot path and the Windows driver
+inventory separately. These checks do not establish battery or charging
+behavior in Windows.
+
 ## Foreground diagnostic
 
 The small user-mode program needs Clang, lld-link and mingw-w64 headers.

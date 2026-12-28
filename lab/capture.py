@@ -88,7 +88,7 @@ def hid_step(mon, offset):
         mon.call('input-send-event', events=events, absent='rel' if offset == 22 else None)
 
 
-def observe(mon, out, seconds, transport, media, cycle):
+def observe(mon, out, seconds, transport, media, cycle, usb_reference, power):
     if 'QMP' not in mon.receive(time.monotonic() + 30):
         raise ValueError('missing QMP greeting')
     mon.call('qmp_capabilities')
@@ -96,6 +96,13 @@ def observe(mon, out, seconds, transport, media, cycle):
     if not any(obj['name'] == 'machine' and obj['type'] == 'child<tb371fc-machine>'
                for obj in objects):
         raise ValueError('wrong QOM machine')
+    if usb_reference:
+        # Check the realized board before firmware probes the SD host.
+        for prop in ('usb-reference', 'sdcc2-reference'):
+            if mon.call('qom-get', path='/machine', property=prop) is not True:
+                raise ValueError(f'missing board profile: {prop}')
+    if power and mon.call('qom-get', path='/machine', property='mm8013-reference') is not True:
+        raise ValueError('missing board profile: mm8013-reference')
     if transport != 'ramdisk':
         # Check both the active device and its underlying file. A writable
         # snapshot over a read-only image must not satisfy this contract.
@@ -165,10 +172,13 @@ def capture(args, report):
     machine = MACHINE
     # Enabling the USB clocks also makes the firmware probe SDCC2, even
     # when booting without an SD card. Map the host on every USB launch.
-    if args.usb_hid or args.transport in ('sd', 'synthetic'):
+    usb_reference = args.usb_hid or args.power
+    if usb_reference or args.transport in ('sd', 'synthetic'):
         machine += ',sdcc2-reference=on'
-    if args.usb_hid:
+    if usb_reference:
         machine += ',spmi-profile=reference,usb-reference=on'
+    if args.power:
+        machine += ',mm8013-reference=on'
     cmd = [str(args.qemu.resolve())]
     if args.file_ram:
         # QEMU creates and unlinks its temporary RAM file inside the private run directory.
@@ -218,7 +228,8 @@ def capture(args, report):
             guest.close()
             mon = Monitor(host, trace)
             try:
-                observe(mon, out, args.seconds, args.transport, args.media, args.hid_cycle_at)
+                observe(mon, out, args.seconds, args.transport, args.media, args.hid_cycle_at,
+                        usb_reference, args.power)
                 if proc.wait(timeout=10):
                     raise ValueError('QEMU exited unsuccessfully')
             finally:
@@ -248,6 +259,8 @@ def main():
                         help='use a temporary 8 GiB RAM file on private storage under --out')
     parser.add_argument('--seconds', type=int, default=10,
                         help='wall-clock observation interval, 1 to 3600 (default 10)')
+    parser.add_argument('--power', action='store_true',
+                        help='enable the TBPOWER firmware profile dependencies without adding HID devices')
     parser.add_argument('--usb-hid', action='store_true',
                         help='attach a USB hub, keyboard and mouse to the XHC0 firmware profile')
     parser.add_argument('--hid-cycle-at', type=int, metavar='SECOND',
