@@ -1,0 +1,88 @@
+# TB371FC Windows firmware lab
+
+Build on an authorized Linux CPU devbox. Use a new work directory outside the
+checkout. The build pins source archives by revision and SHA-256, applies
+[the mainline board patches](https://github.com/cyjin-yl/tb371fc-mainline/tree/2dac663e9ed930393b50d8deaba7b7cccbe33936/uefi),
+then builds the small AArch64 EDK II image with UART diagnostics. No vendor
+DXE package, firmware dump, private key or Windows image is needed to build it.
+
+Ubuntu 24.04 packages include build-essential, gcc-aarch64-linux-gnu, uuid-dev,
+acpica-tools, python3, git, curl, ca-certificates, patch, dosfstools, mtools
+and gdisk. Set CACHE to reuse verified source downloads across builds.
+
+```sh
+export QEMU=/absolute/path/to/qemu-system-aarch64
+work=/absolute/path/to/new-work
+JOBS=4 bash firmware/build.sh "$work"
+timeout 90s bash firmware/run.sh "$work" probe
+```
+
+Use [qemu-tb371fc #287](https://github.com/cyjin-yl/qemu-tb371fc/tree/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca)
+with Pixman, eight CPUs, 8192 MiB RAM, default SMC PSCI and default timer PPIs.
+The shim consumes the board DTB at entry. BootLoaderDataDxe extracts the FAT
+ramdisk before the boot manager removes the DT configuration table. The OS
+sees ACPI 6.4 (hardware-reduced FADT, CPU-only DSDT, GICv3 MADT and GTDT),
+SMBIOS 3.6 and a single BGRX GOP at 0x9c000000, 2944 by 1840, stride 11776.
+The ACPI CPU UIDs correspond to MPIDRs 0x000 through 0x700 in steps of 0x100.
+USB is absent. See the [same-board WinPE notes](https://github.com/stepheneasyshot/TB37FC_Win11/blob/29d0e77eb8aebaea8a542e8df305035b197e3e98/docs/stage4-winpe-usb-2026-12-19.md)
+for why an uninitialized USB controller can block startup.
+
+## Handing the image to the lab
+
+Use `$work/out/uefi.kernel` as the QEMU kernel. The probe FAT contains an
+independent EFI application and is never linked into that firmware. Require
+both lines from the probe's serial output in order, with no failure messages.
+
+```text
+TB-PROBE ACPI SMBIOS3 GOP verified
+TB-PROBE ExitBootServices runtime variables verified
+```
+
+For a private raw power-of-two SD image containing a GPT FAT32 ESP, use the
+following invocation. The boot manager loads `\EFI\BOOT\BOOTAA64.EFI`.
+Include the actual ARM64 boot manager, BCD and all referenced files in the
+image. Both the raw and file nodes are read-only. Keep media and captures private.
+The board's SdDxe patch samples the slot's SDHCI write-protect pin during
+card discovery and combines it with temporary and permanent CSD protection.
+Block I/O and Block I/O 2 share this value before GPT children are created.
+Use fresh card insertion to change the switch state.
+
+```sh
+timeout 300s bash firmware/run.sh "$work" sd /private/boot.img
+```
+
+For guest display captures, the lab can launch the same kernel and SD device
+with its own QMP socket and use screendump. The launcher only starts QEMU.
+Process exit, GOP output, the EFI probe and third-party reports cannot certify
+Windows. Require independent Windows guest evidence on this machine.
+
+## Conditional UFS handoff
+
+With the default `ufs-enabled=on`, the firmware checks the board DT, enables
+GCC power and clocks, programs the QMP PHY and waits for DME_LINKSTARTUP.
+The PHY values come from the [public register inventory](https://github.com/cyjin-yl/qemu-tb371fc/blob/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca/tb371fc/docs/ufs-qmp-registers.json)
+using the first listed value per required offset as in the [model test](https://github.com/cyjin-yl/qemu-tb371fc/blob/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca/tb371fc/tests/test_ufs_migration.py).
+These are functional model inputs, with no claim of physical calibration.
+Only a ready controller gets a UFS0 SSDT. Its presence implies the default
+ACPI device status. With `ufs-enabled=off` the DT lacks the host and firmware
+skips UFS MMIO and the SSDT. An incompatible host or link setup failure
+stops the handoff. Use the default HCI profile with ICE disabled.
+
+The same-board notes identify QCOM24A5. The [Kona reference](https://github.com/Project-Silicium/Silicium-ACPI/blob/5c65aab91a82952b5556adc38733096f120ac35e/Platforms/Xiaomi/pipa/Decompiled/DSDT.dsl)
+also uses that ID and GSI 297 but spans 0x14000 bytes. This SSDT gives the
+OS only the [modeled HCI](https://github.com/cyjin-yl/qemu-tb371fc/blob/8f96bfd7e64366bd8f39b229b3b5332bbd3aa1ca/tb371fc/docs/ufs-sm8250.md) at 0x01d84000
+(length 0x3000) and SPI 265 (GSI 297, level high). The adjacent 0x1000-byte
+PHY is initialized by firmware. No PEP, ICE or vendor DXE is included.
+The OS owns request lists and DMA. Firmware leaves the SMMU reset policy
+unchanged and submits no UFS I/O. UFS is not a firmware boot device.
+For the six-LUN profile use [lab #2](https://github.com/cyjin-yl/tb371fc-windows/pull/2)
+with [storage #4](https://github.com/cyjin-yl/tb371fc-windows/pull/4) and the
+firmware built here. Confirm the UFS0 SSDT checkpoint separately from
+Windows driver binding and disk I/O.
+
+The source-only SDCC2 driver stops at ExitBootServices. Continued access from
+Windows needs an OS storage path or a fully loaded RAM disk. The in-memory
+EDK II variable store supports runtime access but loses even NV data on reset.
+The probe exercises physical-mode runtime services before SetVirtualAddressMap.
+There is no TPM, enrolled Secure Boot key, native display driver or hardware
+validation in this profile. Do not flash this lab image.

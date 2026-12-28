@@ -96,7 +96,7 @@ static int connected(const struct tb_usb_io *io)
 
 /* Require the compiled table in the current XSDT, including its AML. */
 static uint8_t ssdt[] = {
-#include "Xhc0.inc"
+#include <Xhc0.inc>
 };
 
 static int checksum(const void *data, UINTN size)
