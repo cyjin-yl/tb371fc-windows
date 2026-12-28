@@ -102,8 +102,10 @@ def observe(mon, out, seconds, transport, media, cycle):
         active = [d['inserted'] for d in mon.call('query-block') if 'inserted' in d]
         nodes = mon.call('query-named-block-nodes')
         expected = {'media': media}
-        if transport == 'synthetic':
-            expected = {'sd': media, **{f'lun{i}': media.with_name(f'lun{i}.raw') for i in range(6)}}
+        if transport in ('synthetic', 'synthetic-ufs'):
+            expected = {f'lun{i}': media.with_name(f'lun{i}.raw') for i in range(6)}
+            if transport == 'synthetic':
+                expected['sd'] = media
         if len(nodes) != 2 * len(expected) or len(active) != len(expected):
             raise ValueError('unexpected block graph, refusing extra disks or overlays')
         for name, path in expected.items():
@@ -147,7 +149,7 @@ def observe(mon, out, seconds, transport, media, cycle):
 
 def capture(args, report):
     out = args.out.resolve()
-    ufs = args.transport == 'ufs'
+    ufs = args.transport in ('ufs', 'synthetic-ufs')
     for path, sha in ((args.firmware, args.firmware_sha256), (args.media, args.media_sha256)):
         pinned(path, sha)
     if args.transport == 'ramdisk' and args.media.stat().st_size > 120 * 1024 * 1024:
@@ -184,16 +186,23 @@ def capture(args, report):
         cmd += ['-device', 'usb-hub,bus=usb-bus.0,port=1,id=labhub']
         for driver, name, port in HID:
             cmd += ['-device', f'{driver},bus=usb-bus.0,port={port},id={name},usb_version=1']
-    if args.transport == 'synthetic':
+    if args.transport in ('synthetic', 'synthetic-ufs'):
         # Use the sibling storage builder's validated GPTs and policy, never
         # an arbitrary JSON argv file. Only the fresh synthetic LUN 0 is writable.
         try:
             from storage.media import devices
         except ModuleNotFoundError as exc:
             raise ValueError('set PYTHONPATH to the checkout containing storage/media.py') from exc
-        if args.media.name != 'sd.raw':
-            raise ValueError('synthetic storage requires the generated sd.raw')
-        cmd += devices(args.media.parent.resolve())
+        name = 'lun0.raw' if ufs else 'sd.raw'
+        if args.media.name != name:
+            raise ValueError(f'synthetic storage requires the generated {name}')
+        root = args.media.parent.resolve()
+        if ufs:
+            # As in storage/ufs_boot.py, board_sd omits the card. Drop its
+            # block node as well. Check the six remaining LUNs before cont.
+            cmd += devices(root, board_sd=True)[2:]
+        else:
+            cmd += devices(root)
     elif args.transport in ('ufs', 'sd'):
         backend = {'driver': 'raw', 'read-only': True, 'node-name': 'media',
                    'file': {'driver': 'file', 'read-only': True, 'filename': str(args.media.resolve())}}
@@ -219,7 +228,9 @@ def capture(args, report):
                     proc.wait()
                 report['exit_code'] = proc.returncode
                 report['media_after_sha256'] = digest(args.media)
-    if report['media_after_sha256'] != args.media_sha256.lower():
+    # synthetic-ufs pins the initial writable system disk. Preserve both
+    # hashes so guest writes are visible without treating them as SD writes.
+    if args.transport != 'synthetic-ufs' and report['media_after_sha256'] != args.media_sha256.lower():
         raise ValueError('media changed during capture')
     report['capture_complete'] = True
 
@@ -230,8 +241,9 @@ def main():
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--firmware-sha256', required=True)
     parser.add_argument('--media-sha256', required=True)
-    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd', 'synthetic'), required=True,
-                        help='read-only initrd, UFS or SD, or storage/media.py SD + six LUNs (LUN 0 writable)')
+    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd', 'synthetic', 'synthetic-ufs'), required=True,
+                        help='read-only initrd, UFS or SD, or six generated LUNs (LUN 0 writable). '
+                             'Pin sd.raw for synthetic, lun0.raw for synthetic-ufs without SD.')
     parser.add_argument('--file-ram', action='store_true',
                         help='use a temporary 8 GiB RAM file on private storage under --out')
     parser.add_argument('--seconds', type=int, default=10,
