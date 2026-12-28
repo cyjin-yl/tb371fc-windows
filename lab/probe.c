@@ -4,6 +4,10 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/LoadedImage.h>
 
+#ifdef TB_CHECK_GOP
+EFI_STATUS CheckGop(EFI_BOOT_SERVICES *bs);
+#endif
+
 EFI_STATUS EFIAPI Entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     EFI_GUID global = EFI_GLOBAL_VARIABLE;
@@ -35,6 +39,11 @@ EFI_STATUS EFIAPI Entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
             L"TB371FC probe: SecureBoot=1, Block IO ReadOnly=0\r\n");
         return EFI_ACCESS_DENIED;
     }
+#ifdef TB_CHECK_GOP
+    status = CheckGop(st->BootServices);
+    if (EFI_ERROR(status))
+        return status;
+#endif
     return st->ConOut->OutputString(st->ConOut,
         L"TB371FC probe: SecureBoot=1, boot volume read-only\r\n");
 }
