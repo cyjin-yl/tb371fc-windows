@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Capture a TB371FC boot attempt. Never infer Windows progress from host events."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+
+MACHINE = 'tb371fc,boot-el=1,firmware-framebuffer=on,ufs-enabled=on'
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def pinned(path, expected):
+    if not path.is_file() or not path.stat().st_size:
+        raise ValueError(f'expected a nonempty regular file: {path}')
+    if digest(path) != expected.lower():
+        raise ValueError(f'SHA-256 mismatch: {path}')
+
+
+class Monitor:
+    def __init__(self, sock, trace):
+        self.sock = sock
+        self.trace = trace
+        self.reader = sock.makefile('rb')
+        self.seq = 0
+
+    def receive(self, deadline):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('QMP deadline exceeded')
+        self.sock.settimeout(left)
+        line = self.reader.readline()
+        if not line:
+            raise EOFError('QEMU closed QMP, see qemu.log')
+        self.trace.write(line)
+        return json.loads(line)
+
+    def call(self, name, **kwargs):
+        self.seq += 1
+        command = {'execute': name, 'arguments': kwargs, 'id': self.seq}
+        line = json.dumps(command).encode() + b'\n'
+        self.trace.write(line)
+        self.sock.sendall(line)
+        deadline = time.monotonic() + 15
+        while True:
+            reply = self.receive(deadline)
+            if 'event' in reply:
+                continue
+            if reply.get('id') != self.seq or 'return' not in reply:
+                raise ValueError(f'QMP {name}: {reply}')
+            return reply['return']
+
+
+def observe(mon, out, seconds, transport, media):
+    if 'QMP' not in mon.receive(time.monotonic() + 30):
+        raise ValueError('missing QMP greeting')
+    mon.call('qmp_capabilities')
+    objects = mon.call('qom-list', path='/')
+    if not any(obj['name'] == 'machine' and obj['type'] == 'child<tb371fc-machine>'
+               for obj in objects):
+        raise ValueError('wrong QOM machine')
+    if transport != 'ramdisk':
+        # Check both the active device and its underlying file. A writable
+        # snapshot over a read-only image must not satisfy this contract.
+        active = [d['inserted'] for d in mon.call('query-block') if 'inserted' in d]
+        nodes = mon.call('query-named-block-nodes')
+        expected = {'media': media}
+        if transport == 'synthetic':
+            expected = {'sd': media, **{f'lun{i}': media.with_name(f'lun{i}.raw') for i in range(6)}}
+        if len(nodes) != 2 * len(expected) or len(active) != len(expected):
+            raise ValueError('unexpected block graph, refusing extra disks or overlays')
+        for name, path in expected.items():
+            ro = name != 'lun0'
+            if not any(d.get('node-name') == name and d['drv'] == 'raw' and d['ro'] is ro
+                       and d['file'] == str(path.resolve()) for d in active):
+                raise ValueError(f'wrong active disk or permissions: {name}')
+            if not any(n['drv'] == 'file' and n['file'] == str(path.resolve())
+                       and n['ro'] is ro for n in nodes):
+                raise ValueError(f'wrong file permissions: {name}')
+    mon.call('cont')
+    start = time.monotonic()
+    marks = {1, min(seconds, 5), seconds}
+    marks.update(t for t in (45, 180, 240, 270, 300, 360, 420, 480, 540) if t < seconds)
+    for mark in sorted(marks):
+        time.sleep(max(0, start + mark - time.monotonic()))
+        status = mon.call('query-status')['status']
+        if status not in ('running', 'shutdown'):
+            raise ValueError(f'unexpected guest state: {status}')
+        mon.call('query-cpus-fast')
+        path = out / f'frame-{mark}.ppm'
+        mon.call('screendump', filename=str(path))
+        with path.open('rb') as frame:
+            if frame.readline().strip() != b'P6' or frame.readline().split() != [b'2944', b'1840']:
+                raise ValueError('unexpected TB371FC frame format')
+            if frame.readline().strip() != b'255' or path.stat().st_size - frame.tell() != 2944 * 1840 * 3:
+                raise ValueError('incomplete TB371FC frame')
+        if transport != 'ramdisk' and (mark >= 45 or mark == seconds or status == 'shutdown'):
+            mon.call('query-blockstats')
+        if status == 'shutdown':
+            break
+    mon.call('quit')
+
+
+def capture(args, report):
+    out = args.out.resolve()
+    ufs = args.transport == 'ufs'
+    for path, sha in ((args.firmware, args.firmware_sha256), (args.media, args.media_sha256)):
+        pinned(path, sha)
+    if args.transport == 'ramdisk' and args.media.stat().st_size > 120 * 1024 * 1024:
+        raise ValueError('ramdisk exceeds the tb371fc-min loader window with DTB space reserved')
+    if args.media.stat().st_size % (4096 if ufs else 512):
+        raise ValueError('media size must be a whole number of sectors')
+    machine = MACHINE + (',sdcc2-reference=on' if args.transport in ('sd', 'synthetic') else '')
+    cmd = [str(args.qemu.resolve())]
+    if args.file_ram:
+        # QEMU creates and unlinks its temporary RAM file inside the private run directory.
+        ram = out / 'guest-ram'
+        ram.mkdir(mode=0o700)
+        cmd += ['-object', json.dumps({'qom-type': 'memory-backend-file', 'id': 'labram',
+                                       'size': 8192 * 1024 * 1024, 'mem-path': str(ram),
+                                       'share': True, 'discard-data': True})]
+        machine += ',memory-backend=labram'
+    cmd += ['-M', machine, '-accel', 'tcg', '-m', '8192M', '-smp', '8',
+           '-nodefaults', '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot', '-no-shutdown',
+           '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
+           '-kernel', str(args.firmware.resolve())]
+    if args.transport == 'synthetic':
+        # Use the sibling storage builder's validated GPTs and policy, never
+        # an arbitrary JSON argv file. Only the fresh synthetic LUN 0 is writable.
+        try:
+            from storage.media import devices
+        except ModuleNotFoundError as exc:
+            raise ValueError('set PYTHONPATH to the checkout containing storage/media.py') from exc
+        if args.media.name != 'sd.raw':
+            raise ValueError('synthetic storage requires the generated sd.raw')
+        cmd += devices(args.media.parent.resolve())
+    elif args.transport in ('ufs', 'sd'):
+        backend = {'driver': 'raw', 'read-only': True, 'node-name': 'media',
+                   'file': {'driver': 'file', 'read-only': True, 'filename': str(args.media.resolve())}}
+        device = 'ufs-lu,bus=ufs0,drive=media,lun=0' if ufs else 'sd-card,bus=sd-bus,drive=media'
+        cmd += ['-blockdev', json.dumps(backend), '-device', device]
+    else:
+        cmd += ['-initrd', str(args.media.resolve())]
+    report.update(command=cmd, qemu_sha256=digest(args.qemu), transport=args.transport,
+                  firmware_sha256=args.firmware_sha256, media_sha256=args.media_sha256)
+    with (out / 'qemu.log').open('wb') as log, (out / 'qmp.jsonl').open('wb') as trace:
+        host, guest = socket.socketpair()
+        with host, guest, subprocess.Popen(cmd, stdin=guest, stdout=guest, stderr=log, cwd=out) as proc:
+            guest.close()
+            mon = Monitor(host, trace)
+            try:
+                observe(mon, out, args.seconds, args.transport, args.media)
+                if proc.wait(timeout=10):
+                    raise ValueError('QEMU exited unsuccessfully')
+            finally:
+                mon.reader.close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                report['exit_code'] = proc.returncode
+                report['media_after_sha256'] = digest(args.media)
+    if report['media_after_sha256'] != args.media_sha256.lower():
+        raise ValueError('media changed during capture')
+    report['capture_complete'] = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('qemu', 'firmware', 'media', 'out'):
+        parser.add_argument('--' + key, type=Path, required=True)
+    parser.add_argument('--firmware-sha256', required=True)
+    parser.add_argument('--media-sha256', required=True)
+    parser.add_argument('--transport', choices=('ramdisk', 'ufs', 'sd', 'synthetic'), required=True,
+                        help='read-only initrd, UFS or SD, or storage/media.py SD + six LUNs (LUN 0 writable)')
+    parser.add_argument('--file-ram', action='store_true',
+                        help='use a temporary 8 GiB RAM file on private storage under --out')
+    parser.add_argument('--seconds', type=int, default=10,
+                        help='wall-clock observation interval, 1 to 3600 (default 10)')
+    args = parser.parse_args()
+    if not 1 <= args.seconds <= 3600:
+        parser.error('seconds must be in [1, 3600]')
+    os.umask(0o077)
+    args.out.mkdir(mode=0o700)
+    report = {'capture_complete': False, 'windows_stage': 'unverified', 'started': time.time()}
+    try:
+        capture(args, report)
+    except (OSError, ValueError, EOFError, subprocess.TimeoutExpired) as exc:
+        report['error'] = str(exc)
+        print(exc, file=sys.stderr)
+        return 1
+    finally:
+        report['artifacts'] = {p.name: digest(p) for p in args.out.iterdir() if p.is_file()}
+        (args.out / 'capture.json').write_text(json.dumps(report, indent=2) + '\n')
+    print('Capture complete. Windows stage unverified.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,57 @@
+--- BootManagerLib.c
++++ BootManagerLib.c
+@@ -10,6 +10,7 @@
+ #include <Guid/EventGroup.h>
+ #include <Guid/GlobalVariable.h>
+ #include <Guid/ImageAuthentication.h>
++#include <Library/BaseMemoryLib.h>
+ #include <Library/BaseLib.h>
+ #include <Library/DebugLib.h>
+ #include <Library/DevicePathLib.h>
+@@ -83,3 +84,38 @@
++// SecureBootInitDbxDefault expects DER, but the Microsoft dbx is an ESL.
++STATIC
++EFI_STATUS
++EnrollMicrosoftDbx (
++  VOID
++  )
++{
++  STATIC UINT8  Dbx[] = {
++#include "MicrosoftDbx.inc"
++  };
++  EFI_GUID    Guid = EFI_IMAGE_SECURITY_DATABASE_GUID;
++  VOID        *Actual;
++  UINTN       Size;
++  EFI_STATUS  Status;
++
++  Status = EnrollFromInput (EFI_IMAGE_SECURITY_DATABASE1, &Guid, sizeof Dbx, Dbx);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  Status = GetVariable2 (EFI_IMAGE_SECURITY_DATABASE1, &Guid, &Actual, &Size);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  if ((Size != sizeof Dbx) || (CompareMem (Actual, Dbx, Size) != 0)) {
++    Status = EFI_SECURITY_VIOLATION;
++  } else {
++    DEBUG ((DEBUG_INFO, "Microsoft ARM64 dbx verified: %u bytes\n", (UINT32)Size));
++  }
++
++  FreePool (Actual);
++  return Status;
++}
++
+ STATIC
+ EFI_STATUS
+ EnrollKeys (
+@@ -92,3 +128,7 @@
+   Status = SetSecureBootMode (CUSTOM_SECURE_BOOT_MODE);
++  if (!EFI_ERROR (Status)) {
++    Status = EnrollMicrosoftDbx ();
++  }
++
+   if (!EFI_ERROR (Status)) {
+     Status = EnrollDbFromDefault ();
