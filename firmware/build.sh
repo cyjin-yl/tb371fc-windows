@@ -3,7 +3,11 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(realpath -m "${1:?usage: bash firmware/build.sh NEW_WORK_DIRECTORY}")
+if [[ -z ${1:-} || $1 == --ufs || $# -gt 2 || ( $# == 2 && $2 != --ufs ) ]]; then
+    echo "usage: bash firmware/build.sh NEW_WORK_DIRECTORY [--ufs]" >&2
+    exit 2
+fi
+work=$(realpath -m "$1")
 mkdir -p "$(dirname "$work")"
 mkdir "$work"  # Fresh tree so that stale AML or an old FD cannot be reused.
 cache=${CACHE:-$work/downloads}
@@ -51,6 +55,15 @@ touch "$work/edk2/.patched" "$work/msm/.patched"
 mkdir "$min/Probe"
 cp "$here/Probe.c" "$here/Probe.inf" "$min/Probe/"
 cp "$here/Windows.c" "$here/Ufs.c" "$min/BootManagerLib/"
+if [[ ${2:-} == --ufs ]]; then
+    # Keep the storage write probe out of the general handoff image.
+    # The single-argument build is also its link-only negative control.
+    GIT_CEILING_DIRECTORIES="$work/msm" git -C "$min/.." apply \
+        --include=tb371fc-min/BootManagerLib/Ufs.c \
+        --include=tb371fc-min/BootManagerLib/BootManagerLib.inf \
+        --include=tb371fc-min.dsc --include=tb371fc-min.fdf \
+        "$here/../storage/ufs-boot.patch"
+fi
 for table in Dsdt Ufs; do
     iasl -we -p "$work/$table" "$here/$table.asl"
     od -An -v -tu1 "$work/$table.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/$table.inc"
