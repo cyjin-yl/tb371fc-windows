@@ -7,14 +7,20 @@ used on a tablet. Do not connect host input, a host disk or a network.
 ## Firmware and media
 
 Use [the firmware build](../firmware/README.md), [devices at dd94ad42](https://github.com/cyjin-yl/tb371fc-windows/tree/dd94ad429986da3eb5599f4c9d450cc0d5d81d17/devices)
-and [the synthetic storage builder](https://github.com/cyjin-yl/tb371fc-windows/tree/80c32cd35f6302b2b937bc474cd49e58908a7c6d/storage).
-Build [qemu-tb371fc](https://github.com/cyjin-yl/qemu-tb371fc/tree/7575f05a3d54bb94d7a9982925a58c8c3341d9e7)
+and [the synthetic storage builder](https://github.com/cyjin-yl/tb371fc-windows/tree/0795a6628d544323219680cd5d60b6f75c64eb4a/storage).
+Build [qemu-tb371fc](https://github.com/cyjin-yl/qemu-tb371fc/tree/5ebbbb0a0a89fa816c265db0914a465973f775e0)
 with the tb371fc device profile, Pixman, TCG and FDT. Check that
 `-device help` includes usb-hub, usb-kbd and usb-mouse.
 
 The dedicated firmware incorporates the devices USB2 initialization and
 XHC0 table directly. Do not chain UsbLoader.efi or install a second SSDT.
 Keep a separate firmware build without the USB profile for the control run.
+Use the uncompressed `out/uefi.kernel`. The profile marks the shim padding
+so the launcher can reject a missing `--usb-hid` option before PHY access.
+Older or compressed images lack this guard. Do not run this profile directly
+without the three machine options listed in `usb-profile.sh`.
+USB clocks also expose the SD host to firmware probes. The launcher enables
+SDCC2 for every USB transport, even without an attached card.
 Use a fresh directory for each build and each disk set. Obtain the AArch64
 archive from [Microsoft secureboot_objects v1.7.2](https://github.com/microsoft/secureboot_objects/releases/tag/v1.7.2).
 

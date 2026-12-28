@@ -154,7 +154,19 @@ def capture(args, report):
         raise ValueError('ramdisk exceeds the tb371fc-min loader window with DTB space reserved')
     if args.media.stat().st_size % (4096 if ufs else 512):
         raise ValueError('media size must be a whole number of sectors')
-    machine = MACHINE + (',sdcc2-reference=on' if args.transport in ('sd', 'synthetic') else '')
+    # usb-profile.sh tags the first page of the pinned, uncompressed shim.
+    if not args.usb_hid:
+        with args.firmware.open('rb') as firmware:
+            firmware.seek(512)
+            if firmware.read(12) == b'TB371FC-XHC0':
+                raise ValueError('XHC0 firmware requires --usb-hid')
+    machine = MACHINE
+    # Enabling the USB clocks also makes the firmware probe SDCC2, even
+    # when booting without an SD card. Map the host on every USB launch.
+    if args.usb_hid or args.transport in ('sd', 'synthetic'):
+        machine += ',sdcc2-reference=on'
+    if args.usb_hid:
+        machine += ',spmi-profile=reference,usb-reference=on'
     cmd = [str(args.qemu.resolve())]
     if args.file_ram:
         # QEMU creates and unlinks its temporary RAM file inside the private run directory.
@@ -169,7 +181,6 @@ def capture(args, report):
            '-serial', 'file:uart.log', '-serial', 'file:uart-hs.log', '-qmp', 'stdio', '-S',
            '-kernel', str(args.firmware.resolve())]
     if args.usb_hid:
-        cmd[cmd.index('-M') + 1] += ',spmi-profile=reference,usb-reference=on'
         cmd += ['-device', 'usb-hub,bus=usb-bus.0,port=1,id=labhub']
         for driver, name, port in HID:
             cmd += ['-device', f'{driver},bus=usb-bus.0,port={port},id={name},usb_version=1']
