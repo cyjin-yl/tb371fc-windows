@@ -49,7 +49,7 @@ class Policy:
 
     def update(self, now, gauge, charger, contract_mv, contract_ma):
         if not charger.plugged:
-            self.steps = 0
+            # Only a cool skin reading can clear the existing derating.
             return Limits("detached")
         if not charger.battery or not gauge.valid() or not 0 < charger.skin_mv < 1875:
             return self.fault(now, "invalid sensor or absent pack")
