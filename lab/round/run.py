@@ -62,6 +62,13 @@ def observe(args, elf, counted=False):
 
     nm = sp.check_output(["aarch64-linux-gnu-nm", "-n", elf], text=True)
     names = {p[2]: int(p[0], 16) for p in map(str.split, nm.splitlines()) if len(p) == 3}
+    # TCG single-steps an entire guest code page containing a breakpoint.
+    # Reject link layouts that would instrument either timed path.
+    stops = {names[key] >> 12 for key in ("done", "failed")}
+    timed = ("scalar_raw", "packed_raw", "scalar_aot", "packed_aot",
+             "vectors", "sync_el0", "measure", "emulate")
+    if len(stops) != 1 or any(names[key] >> 12 in stops for key in timed):
+        raise ValueError("breakpoint page overlaps timed code")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]

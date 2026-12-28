@@ -45,3 +45,16 @@ A fourth boot records `icount_ticks` separately with one virtual nanosecond
 per guest instruction. These counts characterize instruction volume. TCG
 wall time depends on host scheduling, and neither measurement predicts
 physical SM8250 throughput or Windows application performance.
+
+## Breakpoint placement
+
+TCG reduces translation blocks on a guest page with a breakpoint to one
+instruction and disables direct block chaining. See
+[the model's CPU execution loop](https://github.com/cyjin-yl/qemu-tb371fc/blob/094cd1b4cdd1a1a6856893e2b184d4af211f45b4/accel/tcg/cpu-exec.c#L345-L358).
+The two stop labels occupy a dedicated page with alignment on both sides.
+The runner checks addresses from the linked ELF before launch. Keep both
+the EL0 loops and the EL1 handler off that page.
+
+The first version in PR #9 placed stop labels next to the scans. Its
+functional checks remain useful. Discard those wall-clock ratios and
+rerun with the isolated labels for timing comparisons.
