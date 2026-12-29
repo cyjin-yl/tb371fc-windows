@@ -130,8 +130,13 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
                         INFO [6] = Zero
                         INFO [7] = Zero
                         INFO [8] = 0xFFFFFFFF
-                        STAT = Package (4) {0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF}
-                        Notify (BAT0, One) // Device Check: reevaluate _STA bit 4.
+                        // Match the in-place sample update below. Replacing STAT
+                        // here prevents WinPE from rechecking _STA on removal.
+                        STAT [0] = Zero
+                        STAT [1] = 0xFFFFFFFF
+                        STAT [2] = 0xFFFFFFFF
+                        STAT [3] = 0xFFFFFFFF
+                        // The bay stays present. Device Check can rescan unrelated disks.
                         Notify (BAT0, 0x81)
                         Notify (BAT0, 0x80)
                     }
@@ -178,11 +183,7 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TBPOWER ", 2)
                 }
                 // Publish the complete sample before Windows can query the slot.
                 WHEN = Timer
-                If (!GOOD)
-                {
-                    GOOD = One
-                    Notify (BAT0, One)
-                }
+                GOOD = One
                 If (Local7) { Notify (BAT0, 0x81) }
                 If (Local6) { Notify (BAT0, 0x80) }
                 Return (One)
