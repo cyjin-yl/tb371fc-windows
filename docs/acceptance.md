@@ -79,7 +79,7 @@ quality or hardware support from emulation.
 | C03 | USB 3 and PS5169 | Record negotiated SuperSpeed and verify a bulk transfer digest in both orientations. Log USB 2 fallback separately. | Untested |
 | C04 | USB device role | Expose a guest function to a modeled peer, exchange data and return to idle on disconnect. | Untested |
 | C05 | DisplayPort Alt Mode | Negotiate DP, read sink modes, extend the Windows desktop and verify distinct external frames and hot-unplug recovery. | Untested |
-| C06 | QCA6390 Wi-Fi | Scan and associate with an isolated modeled network, exchange traffic in both directions and reconnect after loss. | Untested |
+| C06 | QCA6390 Wi-Fi | Scan and associate with an isolated modeled network, exchange traffic in both directions and reconnect after loss. | Blocked: QEMU has no QCA6390 PCIe/MHI/QMI endpoint model, firmware publishes no PCIe root/WLAN ACPI, and the signed ARM64 `qcwlan` package is not staged; see [wifi/README.md](../wifi/README.md). |
 | C07 | QCA6390 Bluetooth | Discover and pair a modeled peripheral through the UART transport, exercise a profile and reconnect. | Untested |
 
 ## Audio and imaging
