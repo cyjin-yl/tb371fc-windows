@@ -6,6 +6,7 @@ binary. QCA6390_QEMU enables the guarded board check. QCA6390_PACKAGE
 optionally selects a private extracted driver package for that check.
 """
 import codecs
+import json
 import os
 from pathlib import Path
 import struct
@@ -117,6 +118,19 @@ class PackageTests(unittest.TestCase):
 
 
 class BoardTests(unittest.TestCase):
+    def test_published_firmware_satisfies_publication_prerequisites(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            make_package(root)
+            report = qca6390.evaluate_path(
+                package=root, qemu=None, firmware=REPO / "firmware"
+            )
+        self.assertTrue(report["checks"]["firmware"]["pcie_root_acpi"])
+        self.assertTrue(report["checks"]["firmware"]["wlan_acpi"])
+        blockers = "\n".join(report["blockers"])
+        self.assertNotIn("no PCIe root-complex initialization", blockers)
+        self.assertNotIn("no QCA6390/WLAN ACPI child", blockers)
+
     def test_missing_qemu_is_an_explicit_blocker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
