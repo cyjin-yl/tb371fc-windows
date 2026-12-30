@@ -1,0 +1,29 @@
+name: PCIe ACPI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - firmware/**
+      - wifi/**
+      - .github/workflows/pcie-acpi.yml
+
+permissions:
+  contents: read
+
+jobs:
+  acpica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install ACPICA
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends acpica-tools
+      - name: Compile and dump the MCFG and RC0 SSDT
+        run: python3 -I -B wifi/test_pcie_acpi.py
+      - name: Check the offline driver prerequisites with generated inputs
+        run: python3 -I -B wifi/test_qca6390.py
