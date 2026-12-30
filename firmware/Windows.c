@@ -10,6 +10,7 @@
 #include <Protocol/Smbios.h>
 
 EFI_STATUS InstallUfs (EFI_ACPI_TABLE_PROTOCOL *Acpi);
+EFI_STATUS InstallPcie (EFI_ACPI_TABLE_PROTOCOL *Acpi);
 
 STATIC UINT8 Dsdt[] = {
 #include "Dsdt.inc"
@@ -185,6 +186,10 @@ InstallWindowsTables (VOID)
     return Status;
   }
   Status = InstallUfs (Acpi);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = InstallPcie (Acpi);
   if (EFI_ERROR (Status)) {
     return Status;
   }

@@ -33,6 +33,7 @@ The work is divided by scope. A directory may arrive with its first implementati
 | `storage/` | Emulated storage, deployment and boot volume |
 | `power/` | Platform resources, power states, thermal control and resume |
 | `devices/` | Peripheral drivers and functional checks |
+| `wifi/` | QCA6390 driver-path prerequisites, package validation and C06 checks |
 | `docs/` | Cross-component acceptance criteria, sources and contribution rules |
 
 ## Sources and scope

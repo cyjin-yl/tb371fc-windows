@@ -1,8 +1,3 @@
---- build.sh
-+++ build.sh
-@@ -54 +54 @@
--for table in Dsdt Ufs; do
-+for table in Dsdt Ufs TbPower; do
 --- Windows.c
 +++ Windows.c
 @@ -171,6 +171,10 @@
