@@ -34,7 +34,9 @@ class PcieTables(unittest.TestCase):
 
     def test_root_port_and_wlan(self):
         data, dump = self.dump("Pcie", b"SSDT")
-        text = re.sub(r"\s+", " ", re.sub(r"//[^\n]*", "", dump))
+        # iasl annotates known EISA IDs with inline C-style bus names.
+        code = re.sub(r"//[^\n]*|[ \t]*/\*.*?\*/", "", dump, flags=re.S)
+        text = re.sub(r"\s+", " ", code)
         self.assertIn(r"Scope (\_SB", text)
         root = text.split("Device (PCI0) {")[1].split("Device (ECAM)")[0]
         self.assertIn('Name (_HID, EisaId ("PNP0A08"))', root)
