@@ -63,6 +63,37 @@ with its own QMP socket and use screendump. The launcher only starts QEMU.
 Process exit, GOP output, the EFI probe and third-party reports cannot certify
 Windows. Require independent Windows guest evidence on this machine.
 
+## Conditional TPM 2.0 handoff
+
+The boot manager includes the [companion patch from QEMU #315](https://github.com/cyjin-yl/qemu-tb371fc/blob/6f4599e5885a8275e4ce132b258fdeb43a9e2554/tb371fc/patches/tpm-windows.patch)
+alongside the PCIe0 handoff. Build once with `--ufs`. Do not apply the patch
+again. Use only the trusted, board-generated DT. The SSDT contains executable
+AML and its checksum cannot establish provenance.
+
+With `tpm-reference=on`, the boot manager checks `/soc/tpm@6b000000`,
+the TIS range (`0x6b000000` through `0x6b004fff`) and the two ACPI payloads.
+It installs the TPM2 revision 4 table (FIFO start method 6) and `TB37TPM0`
+SSDT before it removes the DT. A missing node leaves both tables absent.
+An invalid handoff stops boot. If SSDT installation fails, firmware requests
+removal of the TPM2 table. The [reference TPM](https://github.com/cyjin-yl/qemu-tb371fc/blob/6f4599e5885a8275e4ce132b258fdeb43a9e2554/tb371fc/docs/tpm-reference.md)
+uses in-process libtpms. This path provides no EFI TCG2 protocol, TPM startup,
+event log, measured boot or persistent keys across QEMU processes.
+
+For the combined EFI probe on the dedicated cloud builder, set `QEMU_SRC`
+to that QEMU revision and `QEMU` to its dedicated binary built with
+`libtpms-dev`. Use the same kernel without the final three machine properties
+as an absence control. Check the probe lines above in both runs and the UART
+line `TB371FC installed TPM2 FIFO and TB37TPM0 SSDT` only in the enabled run.
+
+```sh
+machine=tb371fc,boot-el=1,firmware-framebuffer=on,ufs-enabled=on,sdcc2-reference=on
+machine+=,pcie-reference=on,qca6390=on,tpm-reference=on
+timeout 90s python3 -B "$QEMU_SRC/tb371fc/scripts/model_only.py" "$QEMU" \
+    -M "$machine" -accel tcg -m 8192M -smp 8 -display none -monitor none \
+    -serial stdio -no-reboot -global qcom-adreno-a650.sp-backend=cpu \
+    -kernel "$work/out/uefi.kernel" -initrd "$work/out/probe.fat"
+```
+
 ## Conditional PCIe0 handoff
 
 The same firmware build supports the [QCA6390 profile](../wifi/README.md).
@@ -131,5 +162,5 @@ The source-only SDCC2 driver stops at ExitBootServices. Continued access from
 Windows needs an OS storage path or a fully loaded RAM disk. The in-memory
 EDK II variable store supports runtime access but loses even NV data on reset.
 The probe exercises physical-mode runtime services before SetVirtualAddressMap.
-There is no TPM, enrolled Secure Boot key, native display driver or hardware
-validation in this profile. Do not flash this lab image.
+The default profile has no TPM, enrolled Secure Boot key, native display driver
+or hardware validation. Do not flash this lab image.

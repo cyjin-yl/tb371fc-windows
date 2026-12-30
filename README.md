@@ -1,8 +1,9 @@
 # Windows on Arm for Lenovo TB371FC
 
 Experimental Windows 11 Arm64 port for the 2023 Xiaoxin Pad Pro 12.7
-(Snapdragon 870 / SM8250-AC, Adreno 650). **No Windows guest boot, desktop
-or device function has been verified here.** There is no installable image.
+(Snapdragon 870 / SM8250-AC, Adreno 650). [Arm64 Windows PE reached its
+deployment shell from SDCC2](docs/acceptance.md#winpe-handoff). Installed
+desktop and device acceptance remain open. There is no installable image.
 
 The only acceptance environment is the [TB371FC QEMU fork](https://github.com/cyjin-yl/qemu-tb371fc)
 with **`-M tb371fc`**. This project does not authorize tablet access or flashing.
@@ -12,8 +13,8 @@ with **`-M tb371fc`**. This project does not authorize tablet access or flashing
 | Stage | What to demonstrate on the board model | Status |
 | --- | --- | --- |
 | 0. Preparation | Identify board resources, inputs, dependencies and evidence requirements. | In progress |
-| 1. Firmware | Observe the board UEFI handoff, ACPI tables and Windows Boot Manager entry. | Untested |
-| 2. Deployment | Deploy licensed Arm64 media to a disposable emulated disk. If using Windows PE, record which target disk it sees. | Untested |
+| 1. Firmware | Observe the board UEFI handoff, ACPI tables and Windows Boot Manager entry. | Observed with TPM and SDCC2, PCIe disabled. See [WinPE handoff](docs/acceptance.md#winpe-handoff). |
+| 2. Deployment | Deploy licensed Arm64 media to a disposable emulated disk. If using Windows PE, record which target disk it sees. | WinPE saw all six UFS LUNs. Installation remains open. |
 | 3. Installed OS | Start the installed Windows kernel, reach an interactive desktop and repeat the boot without deployment media. | Untested |
 | 4. Devices | Exercise each board function and its recovery path in that Windows guest. | Untested |
 

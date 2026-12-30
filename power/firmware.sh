@@ -33,6 +33,10 @@ case $(sha256sum build.sh) in
         if grep -q '^for table in Dsdt Ufs Mcfg Pcie; do$' build.sh; then
             cp "$source_dir"/{Pcie.c,Pcie.asl,Mcfg.asl} .
             windows_digest=0e121a0e295d6678a1b3bded1424746e673bd7515ced09601e3d209748d888dc
+            tpm_digest=96c3502deea5160cc7c72036811ef9510feb675121662574dda4cf573f069f26
+            if [[ $(sha256sum Windows.c) == "$tpm_digest  Windows.c" ]]; then
+                windows_digest=$tpm_digest
+            fi
         fi
         if (( $# )); then
             mkdir ../storage

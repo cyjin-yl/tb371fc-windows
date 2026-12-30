@@ -9,15 +9,22 @@ current stack cannot create that interface. PCI discovery alone leaves C06 block
 
 | Layer | Observed state |
 | --- | --- |
-| QEMU | The original pinned build lacks QCA6390. The companion profile `pcie-reference=on,qca6390=on` adds PCI configuration and reset-state MHI/BHI registers only. |
-| Board firmware | The generated `qemu,tb371fc-rc0-ecam` node opts into [PCIe0 initialization](../firmware/README.md#conditional-pcie0-handoff). Windows discovery still needs guest evidence. |
-| Windows image | The 26300.9457 deployment image has no `qcwlan` driver and enumerates no `17CB:1101` device. It shows only KDNIC and loopback. |
+| QEMU | `pcie-reference=on,qca6390=on` adds PCI configuration and reset-state MHI/BHI registers. The tested revision aborts during Windows PCI initialization. |
+| Board firmware | The generated `qemu,tb371fc-rc0-ecam` node opts into [PCIe0 initialization](../firmware/README.md#conditional-pcie0-handoff). The diagnostic PE boot saw the bridge and endpoint. |
+| Windows image | The 26300.9457 deployment image lacks `qcwlan`. The separate 26100.9457 PE inventory below also lacks a matching driver. |
 | Runtime | No isolated QCA6390 radio/network peer exists for scan/association/data/reconnect. |
 
-The signed ARM64 driver package is obtainable and matches this board, but it
-is a private input and is not stored in this repository. It still needs a
-corresponding enumerated device and firmware handoff before Windows can bind
-it and create a network interface.
+## WinPE enumeration
+
+Only the [private diagnostic build](../docs/acceptance.md#winpe-handoff)
+reached Windows PCI inventory in `win599-29ada024`. The PCI registry placed
+`PCI\VEN_17CB&DEV_1101&SUBSYS_010817CB&REV_00` at `01:00.0` behind `00:00.0`.
+`pnputil /enum-devices /bus PCI /connected /resources /stack` reported
+`0x60400000–0x605fffff`, matching the 64-bit BAR0 (low `0x60400004`, high
+zero) read through ECAM. The endpoint reported Code 28 (`0xC0000490`).
+`pnputil /enum-drivers` listed no third-party package, the PE DriverStore
+had no `qcwl*` entry and the only connected Net device was KDNIC.
+The private INF matches the ID. No `qcwlan` package was staged or bound.
 
 ## Verified driver package
 
@@ -41,9 +48,11 @@ The catalog was checked on the Crater CPU instance with:
 osslsigncode verify -catalog qcwlan6800sc81.cat -in qcwlan6800sc81.sys
 ```
 
-It reported the signed catalog digest match and the Microsoft Windows
-Hardware Compatibility Publisher signer chain. That verifies package
-identity/format only; it does not stage the driver or create an interface.
+The SYS digest matched the catalog for version `1.0.2080.0000`. The signer
+was Microsoft Windows Hardware Compatibility Publisher. The independent
+chain check reported an expired certificate and no usable timestamp.
+Windows package trust remains unverified. Keep the package private and
+check Windows signing policy and SetupAPI logs during staging.
 
 ## Offline checks
 
@@ -75,8 +84,8 @@ pinned-stack assertions.
 
 ## Required next work
 
-1. Confirm MCFG, PCI0, RP00 and WLAN in a guest ACPI dump and verify
-   `PCI\VEN_17CB&DEV_1101&SUBSYS_010817CB&REV_00` in Windows.
+1. Resolve the INTx abort in QEMU. Confirm MCFG, PCI0, RP00 and WLAN in a
+   guest ACPI dump and repeat the endpoint and BAR checks in installed Windows.
 2. Implement DMA, interrupts, MHI/BHI firmware download and QMI services.
 3. Stage the signed driver package privately in the Windows image and confirm
    PnP binding, a physical `qcwlan` NetAdapter and non-zero traffic.
