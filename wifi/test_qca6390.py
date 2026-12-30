@@ -2,8 +2,8 @@
 """Offline checks for the QCA6390 Wi-Fi driver path.
 
 The synthetic package tests use generated files only and need no vendor
-binary. The optional integration check runs when QCA6390_PACKAGE and
-QCA6390_QEMU point at an extracted private package and the pinned QEMU.
+binary. QCA6390_QEMU enables the guarded board check. QCA6390_PACKAGE
+optionally selects a private extracted driver package for that check.
 """
 import codecs
 import os
@@ -117,12 +117,6 @@ class PackageTests(unittest.TestCase):
 
 
 class BoardTests(unittest.TestCase):
-    def test_board_firmware_publishes_no_pcie_or_wlan_acpi(self):
-        info = qca6390.inspect_firmware(REPO / "firmware")
-        self.assertTrue(info["ok"], info)
-        self.assertFalse(info["pcie_root_acpi"])
-        self.assertFalse(info["wlan_acpi"])
-
     def test_missing_qemu_is_an_explicit_blocker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -133,31 +127,29 @@ class BoardTests(unittest.TestCase):
         self.assertFalse(report["ready"])
         blockers = "\n".join(report["blockers"])
         self.assertIn("QEMU: pinned binary not supplied", blockers)
-        self.assertIn("no PCIe root-complex", blockers)
+        self.assertNotIn("Firmware:", blockers)
         self.assertIn("qcwlan package not staged", blockers)
         self.assertIn("Network/RF", blockers)
 
-    @unittest.skipUnless(
-        os.environ.get("QCA6390_PACKAGE") and os.environ.get("QCA6390_QEMU"),
-        "set QCA6390_PACKAGE and QCA6390_QEMU for the pinned-stack check",
-    )
-    def test_crater_pinned_stack_is_explicitly_blocked(self):
-        report = qca6390.evaluate_path(
-            package=Path(os.environ["QCA6390_PACKAGE"]),
-            qemu=Path(os.environ["QCA6390_QEMU"]),
-            firmware=REPO / "firmware",
-            image_driver_staged=False,
-        )
+    @unittest.skipUnless(os.environ.get("QCA6390_QEMU"), "set QCA6390_QEMU")
+    def test_enumeration_alone_cannot_pass_c06(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = os.environ.get("QCA6390_PACKAGE")
+            if not package:
+                package = Path(temporary)
+                make_package(package)
+            report = qca6390.evaluate_path(
+                package=package, qemu=Path(os.environ["QCA6390_QEMU"]),
+                firmware=REPO / "firmware", image_driver_staged=True,
+            )
         self.assertTrue(report["checks"]["package"]["ok"], report["checks"]["package"])
         self.assertTrue(report["checks"]["qemu"]["ok"], report["checks"]["qemu"])
-        self.assertFalse(report["checks"]["qemu"]["qca6390_endpoint"])
-        self.assertFalse(report["checks"]["firmware"]["pcie_root_acpi"])
+        self.assertTrue(report["checks"]["qemu"]["qca6390_endpoint"])
+        self.assertTrue(report["checks"]["firmware"]["pcie_root_acpi"])
         self.assertFalse(report["ready"])
         blockers = "\n".join(report["blockers"])
         for text in (
-            "no attached QCA6390 endpoint",
-            "no PCIe root-complex",
-            "qcwlan package not staged",
+            "no MHI/BHI firmware transfer",
             "Network/RF",
         ):
             self.assertIn(text, blockers)

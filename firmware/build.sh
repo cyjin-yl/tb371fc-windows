@@ -54,7 +54,7 @@ done
 touch "$work/edk2/.patched" "$work/msm/.patched"
 mkdir "$min/Probe"
 cp "$here/Probe.c" "$here/Probe.inf" "$min/Probe/"
-cp "$here/Windows.c" "$here/Ufs.c" "$min/BootManagerLib/"
+cp "$here/Windows.c" "$here/Ufs.c" "$here/Pcie.c" "$min/BootManagerLib/"
 if [[ ${2:-} == --ufs ]]; then
     # Keep the storage write probe out of the general handoff image.
     # The single-argument build is also its link-only negative control.
@@ -64,10 +64,27 @@ if [[ ${2:-} == --ufs ]]; then
         --include=tb371fc-min.dsc --include=tb371fc-min.fdf \
         "$here/../storage/ufs-boot.patch"
 fi
-for table in Dsdt Ufs; do
+for table in Dsdt Ufs Mcfg Pcie; do
     iasl -we -p "$work/$table" "$here/$table.asl"
     od -An -v -tu1 "$work/$table.aml" | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' > "$min/BootManagerLib/$table.inc"
 done
+
+# The public RC0 sequence has no inter-write delays. Reject a changed contract.
+pcie_rev=a89a64fc1294ae3e8a9723d952e22567f0203a65
+phy=$cache/pcie-phy-$pcie_rev.json
+if [[ ! -f $phy ]]; then
+    curl -fsSL --retry 2 "https://raw.githubusercontent.com/cyjin-yl/qemu-tb371fc/$pcie_rev/tb371fc/data/pcie-sm8250-phy.json" -o "$work/pcie-phy.json"
+    mv "$work/pcie-phy.json" "$phy"
+fi
+echo "92f414741a39ac16a9b0ed717fdcaa9459bbeb22c40ead365406b62c2b1133f2  $phy" | sha256sum -c -
+python3 -c '
+import json, sys
+with open(sys.argv[1]) as source:
+    for reg in json.load(source)["sequence"]:
+        if reg["delay_us"]:
+            raise ValueError("unexpected PCIe PHY delay")
+        print("  { %#x, %#x }," % (reg["offset"], reg["value"]))
+' "$phy" > "$min/BootManagerLib/PciePhy.inc"
 
 # Extract only the documented base programming values for the pinned QMP model.
 # This JSON is a public register inventory, not a firmware blob or a dump.

@@ -172,16 +172,17 @@ def inspect_firmware(root):
         root / "Windows.c",
         root / "Ufs.c",
         root / "Probe.c",
+        root / "Pcie.c",
+        root / "Pcie.asl",
+        root / "Mcfg.asl",
     ]
     present = [p for p in sources if p.is_file()]
     if not present:
         return {"ok": False, "error": f"no firmware sources under {root}"}
     code = "\n".join(p.read_text(errors="replace") for p in present)
-    pcie_root_acpi = bool(
-        re.search(r"\bMCFG\b", code)
-        or re.search(r"Device\s*\(\s*PCI0\s*\)", code)
-    )
-    wlan_acpi = bool(re.search(r"\b(?:WLAN0|QCA6390|qcwlan)\b", code, re.I))
+    pcie_root_acpi = bool(re.search(r'Signature\s*:\s*"MCFG"', code)
+                          and re.search(r"Device\s*\(\s*PCI0\s*\)", code))
+    wlan_acpi = bool(re.search(r"Device\s*\(\s*WLAN\s*\)", code))
     return {
         "ok": True,
         "sources": [p.name for p in present],
@@ -191,27 +192,20 @@ def inspect_firmware(root):
 
 
 def inspect_qemu(qemu):
-    """Check the pinned QEMU binary for a QCA6390 PCIe endpoint/MHI model."""
+    """Check for the board-owned endpoint. This cannot prove MHI operation."""
     qemu = Path(qemu)
     if not qemu.is_file():
         return {"ok": False, "error": f"QEMU binary not found: {qemu}"}
     try:
         sha = _sha256(qemu)
-        help_run = subprocess.run(
-            [str(qemu), "-device", "help"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        help_hits = [
-            line.strip()
-            for line in (help_run.stdout + help_run.stderr).splitlines()
-            if re.search(r"(?i)\b(qca|mhi|wlan|wifi)\b", line)
-        ]
+        source = Path(os.environ.get("QCA6390_QEMU_SOURCE", qemu.resolve().parent.parent))
+        guard = source / "tb371fc/scripts/model_only.py"
+        if not guard.is_file():
+            return {"ok": False, "error": "set QCA6390_QEMU_SOURCE to the matching source tree"}
         cmd = [
-            str(qemu), "-M", "tb371fc,pcie-reference=on", "-accel", "tcg",
-            "-m", "8192", "-smp", "8", "-nodefaults", "-display", "none",
+            sys.executable, "-I", "-B", str(guard), str(qemu.resolve()), "-M",
+            "tb371fc,pcie-reference=on,qca6390=on", "-accel", "tcg",
+            "-m", "128M", "-smp", "8", "-display", "none",
             "-serial", "none", "-S", "-monitor", "stdio",
         ]
         tree_run = subprocess.run(
@@ -219,6 +213,9 @@ def inspect_qemu(qemu):
             timeout=60, check=False,
         )
         output = tree_run.stdout + "\n" + tree_run.stderr
+        if tree_run.returncode:
+            return {"ok": False, "binary_sha256": sha,
+                    "error": "guarded QCA6390 profile failed: " + tree_run.stderr.strip()}
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "error": str(exc)}
     lines = output.splitlines()
@@ -239,19 +236,13 @@ def inspect_qemu(qemu):
             break
         if indent > base_indent and re.match(r"^\s*dev:\s", line):
             child_devices.append(line.strip())
-    tree_hits = [
-        line.strip()
-        for line in lines
-        if re.search(r"(?i)\b(qca|17cb|1101|mhi|wlan|wifi)\b", line)
-    ]
-    endpoint = bool(child_devices or help_hits or tree_hits)
+    # The private host sits under RC0 in QOM and on sysbus in info qtree.
+    endpoint = any(re.match(r"^\s*dev:\s*qcom-qca6390,", line) for line in lines)
     return {
         "ok": True,
         "binary_sha256": sha,
         "qtree_pcie_rc_present": True,
         "qtree_child_devices": child_devices,
-        "device_help_hits": help_hits,
-        "qtree_other_hits": tree_hits,
         "qca6390_endpoint": endpoint,
     }
 
@@ -280,8 +271,7 @@ def evaluate_path(package=None, qemu=None, firmware=None, image_driver_staged=Fa
             )
         elif not checks["qemu"].get("qca6390_endpoint"):
             blockers.append(
-                "QEMU: pcie-reference model has no attached QCA6390 endpoint, "
-                "MHI/BHI/QMI transport or firmware service model"
+                "QEMU: pcie-reference model has no attached QCA6390 endpoint"
             )
     if firmware is None:
         checks["firmware"] = {"ok": False, "error": "not supplied"}
@@ -302,14 +292,10 @@ def evaluate_path(package=None, qemu=None, firmware=None, image_driver_staged=Fa
                 blockers.append("Firmware: no QCA6390/WLAN ACPI child description")
     if not image_driver_staged:
         blockers.append(
-            "Windows image: signed ARM64 qcwlan package not staged/selected; "
-            "no PCI\\VEN_17CB&DEV_1101 device is enumerated"
+            "Windows image: signed ARM64 qcwlan package not staged/selected"
         )
-    if not (checks["qemu"].get("ok") and checks["qemu"].get("qca6390_endpoint")):
-        blockers.append(
-            "Network/RF: no isolated modeled QCA6390 radio or peer; no scan, "
-            "association or bidirectional traffic path"
-        )
+    blockers.append("QEMU: no MHI/BHI firmware transfer, DMA, interrupts or QMI services")
+    blockers.append("Network/RF: no isolated modeled QCA6390 radio or peer")
     return {"ready": not blockers, "blockers": blockers, "checks": checks}
 
 

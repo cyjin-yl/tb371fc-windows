@@ -9,7 +9,11 @@ work=$(realpath "${1:?provide a fresh firmware workspace}")
 devices=$(realpath "${2:?provide the devices directory from dd94ad429986da3eb5599f4c9d450cc0d5d81d17}")
 lab=$(cd "$(dirname "$0")" && pwd)
 cd "$work/msm/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib"
-echo 'c401ba749e61c93671b78ea8cf6cd24c4308cafe024cb3f400ba9fca71b103fd  Windows.c' | sha256sum -c -
+case $(sha256sum Windows.c) in
+    "c401ba749e61c93671b78ea8cf6cd24c4308cafe024cb3f400ba9fca71b103fd  Windows.c"|\
+    "0e121a0e295d6678a1b3bded1424746e673bd7515ced09601e3d209748d888dc  Windows.c") ;;
+    *) echo "unrecognized Windows.c digest" >&2; exit 1 ;;
+esac
 echo '9ce119d656158fcd73638dcf60dfbd0a6dd7a785a8c440694b9304c300dc0b95  ../shim.S' | sha256sum -c -
 cp "$devices/usb_host.c" "$devices/usb_host.h" "$devices/Xhc0.asl" .
 echo 'abea2d276d789b9b1985919212b1bbf4ec99341d9a71b9e79c344acf8b030cad  usb_host.c' | sha256sum -c -

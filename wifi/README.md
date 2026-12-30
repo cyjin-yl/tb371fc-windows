@@ -3,15 +3,14 @@
 C06 requires a Windows-visible Wi-Fi interface backed by the board QCA6390
 (`PCI\VEN_17CB&DEV_1101`) on PCIe0, followed by scan, association,
 bidirectional traffic and reconnect against an isolated modeled peer. The
-current stack cannot create that interface, and a fake PCI ID, virtio-net or
-a hard-coded success response would not satisfy the board contract.
+current stack cannot create that interface. PCI discovery alone leaves C06 blocked.
 
 ## Current blockers
 
 | Layer | Observed state |
 | --- | --- |
-| QEMU | The pinned `qemu-tb371fc` binary has no QCA6390 PCIe endpoint, MHI/BHI/QMI transport or Wi-Fi firmware/RF model. `pcie-reference=on` exposes only `qcom-sm8250-pcie`; `info qtree` has no child endpoint and the controller never leaves Detect. |
-| Board firmware | `firmware/Windows.c` and `firmware/Dsdt.asl` publish FADT, MADT, GTDT and a CPU-only DSDT. There is no PCIe0 clock/GDSC/PHY/PERST initialization, MCFG, PCI0 or WLAN ACPI node. |
+| QEMU | The original pinned build lacks QCA6390. The companion profile `pcie-reference=on,qca6390=on` adds PCI configuration and reset-state MHI/BHI registers only. |
+| Board firmware | The generated `qemu,tb371fc-rc0-ecam` node opts into [PCIe0 initialization](../firmware/README.md#conditional-pcie0-handoff). Windows discovery still needs guest evidence. |
 | Windows image | The 26300.9457 deployment image has no `qcwlan` driver and enumerates no `17CB:1101` device. It shows only KDNIC and loopback. |
 | Runtime | No isolated QCA6390 radio/network peer exists for scan/association/data/reconnect. |
 
@@ -48,22 +47,25 @@ identity/format only; it does not stage the driver or create an interface.
 
 ## Offline checks
 
-`qca6390.py` validates a private extracted package (INF IDs, ARM64 PE,
-firmware ELF architectures), checks the board firmware sources for
-MCFG/PCI0/WLAN ACPI, and queries a pinned QEMU binary's device list and
-`info qtree` for a QCA6390 endpoint. `test_qca6390.py` uses generated
-fixtures plus an optional pinned-stack integration check.
+`test_pcie_acpi.py` compiles and disassembles the MCFG and SSDT with
+ACPICA `iasl`. It checks checksums, segment 0 buses 0–1 at 0x68000000,
+the non-prefetchable 2 MiB BAR window at 0x60400000, the root bridge and
+the `_ADR` path through 00:00.0 to 01:00.0. `qca6390.py` checks source
+presence and a guarded, paused QEMU `info qtree` separately. It also validates
+the package's INF IDs, ARM64 PE and firmware ELF architectures. The package
+tests use generated fixtures when no private directory is provided.
 
 Run on an isolated Crater CPU devbox (verify `hostname` first):
 
 ```sh
-QCA6390_PACKAGE=/private/qcwlan-extracted \
-QCA6390_QEMU=/private/qemu-system-aarch64 \
+python3 -I -B wifi/test_pcie_acpi.py
+export QCA6390_QEMU_SOURCE=/path/to/matching/qemu-tb371fc
+export QCA6390_QEMU="$QCA6390_QEMU_SOURCE/build-tb371fc/qemu-system-aarch64"
 python3 -I -B wifi/test_qca6390.py
 
 python3 -I -B wifi/qca6390.py \
   --package /private/qcwlan-extracted \
-  --qemu /private/qemu-system-aarch64 \
+  --qemu "$QCA6390_QEMU" \
   --firmware firmware
 ```
 
@@ -73,11 +75,9 @@ pinned-stack assertions.
 
 ## Required next work
 
-1. Model QCA6390 PCIe function/BARs, link-up and DMA in QEMU, then MHI/BHI
-   firmware download and QMI services with real state transitions. Do not
-   report WLAN completion from a fake PCI ID or a ready bit.
-2. Add UEFI PCIe0 initialization and publish MCFG/PCI0/WLAN ACPI only after
-   the model reports a real link.
+1. Confirm MCFG, PCI0, RP00 and WLAN in a guest ACPI dump and verify
+   `PCI\VEN_17CB&DEV_1101&SUBSYS_010817CB&REV_00` in Windows.
+2. Implement DMA, interrupts, MHI/BHI firmware download and QMI services.
 3. Stage the signed driver package privately in the Windows image and confirm
    PnP binding, a physical `qcwlan` NetAdapter and non-zero traffic.
 4. Add the isolated modeled RF/network peer and repeat reconnect/recovery.

@@ -63,6 +63,21 @@ with its own QMP socket and use screendump. The launcher only starts QEMU.
 Process exit, GOP output, the EFI probe and third-party reports cannot certify
 Windows. Require independent Windows guest evidence on this machine.
 
+## Conditional PCIe0 handoff
+
+The same firmware build supports the [QCA6390 profile](../wifi/README.md).
+Older QEMU builds omit the dedicated RC0 ECAM node. Firmware skips PCIe0
+MMIO and both PCI tables when the node is absent. With the node present,
+firmware checks the resource map, configures GCC, PERST#, the QMP PHY,
+LTSSM and outbound CFG0 and MEM windows, then verifies the endpoint and BAR0.
+Failed initialization stops handoff. Only a successful probe installs MCFG
+and the SSDT containing `\_SB.PCI0.RP00.WLAN`. Bus mastering stays disabled.
+
+The PHY sequence comes from the [pinned RC0 register inventory](https://github.com/cyjin-yl/qemu-tb371fc/blob/a89a64fc1294ae3e8a9723d952e22567f0203a65/tb371fc/data/pcie-sm8250-phy.json)
+derived from Lenovo `kona-pcie.dtsi` at `9d8abebf`. The [reference test](https://github.com/cyjin-yl/qemu-tb371fc/blob/a89a64fc1294ae3e8a9723d952e22567f0203a65/tb371fc/tests/test_pcie_sm8250.py)
+documents the model's clock and reset sequence. The ECAM alias is specific to
+QEMU. These settings are unsuitable for physical hardware.
+
 ## Conditional UFS handoff
 
 With the default `ufs-enabled=on`, the firmware checks the board DT, enables
@@ -90,7 +105,7 @@ uses that build as its negative control before adding its own write probe.
 After link startup the firmware registers the standard 4 KiB HCI page with
 the EDK II non-discoverable MMIO adapter. UfsPciHcDxe, UfsPassThruDxe,
 ScsiBusDxe and ScsiDiskDxe expose Block I/O to the partition and FAT drivers.
-No PCI bus is added to the machine. At ExitBootServices the firmware stops
+UFS adds no PCI bus. At ExitBootServices the firmware stops
 both request lists and clears their addresses before the OS takes over DMA.
 The SMMU reset policy is unchanged.
 
