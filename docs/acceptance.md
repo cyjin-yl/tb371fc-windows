@@ -1,6 +1,6 @@
 # Windows guest acceptance matrix
 
-**Baseline: every row is untested.** This is a test plan derived from the
+This test plan derives from the
 [board inventory and public sources](../README.md#sources-and-scope).
 A listed part may lack a usable QEMU model, Windows driver or both.
 
@@ -18,6 +18,40 @@ results into narrower rows before claiming a pass. Record active model options
 and any fallback. Do not infer physical performance, charging safety, optical
 quality or hardware support from emulation.
 
+## WinPE handoff
+
+Deployment run `win599-29ada024` used Arm64 WinPE `10.0.26100.9457`, the
+[board build at 6f4599e5](https://github.com/cyjin-yl/qemu-tb371fc/commit/6f4599e5885a8275e4ce132b258fdeb43a9e2554)
+and [firmware](../firmware/README.md) combining the TPM patch with
+[PCIe0 publication](https://github.com/cyjin-yl/tb371fc-windows/pull/25).
+Use the model-only launcher, generated DT, TCG, eight CPUs, 8192 MiB RAM,
+CPU A650 backend and `-M tb371fc,boot-el=1,firmware-framebuffer=on,ufs-enabled=on,sdcc2-reference=on,sdcc2-drive=sd,tpm-reference=on`.
+The private PE loader used `truncatememory=0x160000000` to limit memory
+use. Each boot used fresh [media](../storage/media.py) with the fallback
+EFI loader present only on the read-only SD card.
+
+| Profile | Observation |
+| --- | --- |
+| PCIe disabled | Firmware loaded `BOOTAA64.EFI` and `boot.wim` through SDCC2. PE ran from `X:\windows`, saved a fresh inventory on `C:` (TBWIN) and requested shutdown. No MCFG or PCI endpoint appeared. |
+| Add `pcie-reference=on,qca6390=on` | Firmware configured BAR0. The merged QEMU build aborted in `pci_change_irq_level` on `bus->map_irq` before a Windows inventory. Toggling `PCI_COMMAND_INTX_DISABLE` with all pins low reproduced the abort in QTest. |
+| Same options, private diagnostic QEMU build | Skipping calls for zero interrupt level changes in `pci_update_irq_disabled` allowed PE to complete and shut down. Windows listed MCFG, `ACPI\PNP0A08` and the `17CB:0108` bridge with `pci.inf` started. The [QCA6390 endpoint](../wifi/README.md#winpe-enumeration) had Code 28. Recheck on a merged QEMU fix. |
+
+Both completed PE boots gave the following results. Neither qualifies an
+installed Windows device row.
+
+- **B06** — Firmware installed the TPM2 FIFO table and `TB37TPM0` SSDT.
+  Windows listed TPM2 and identified `ACPI\MSFT0101\1` as Trusted Platform
+  Module 2.0 with `FirmwareIdentified=1`. `tpm.inf` selected service `TPM`,
+  which failed to start with Code 10 (`0xC0000186`). The TBS query returned
+  `0x8028400F`. Readiness and a capability query remain open.
+- **S01** — `storufs` started on `ACPI\QCOM24A5`. The native disk probe
+  matched all six GPT identities, capacities and 4096-byte logical and
+  physical sectors to UFS LUNs 0–5. Only LUN 0 accepted writes. LUNs 1–5
+  reported write protection (error 19). Inventory files survived shutdown.
+- **S02** — Firmware detected the card and used the SD device path.
+  DiskPart saw only the six UFS disks in PE. Windows SDCC2 enumeration,
+  media changes and file I/O remain unverified.
+
 ## Platform and boot
 
 | ID | Function | Required observation | Status |
@@ -27,7 +61,7 @@ quality or hardware support from emulation.
 | B03 | GIC and timers | Deliver timed wakeups and device interrupts, correlate completions with guest progress and check for missing or repeated interrupts. | Untested |
 | B04 | SMMU and DMA | Match translated transfers to guest buffers and confirm a rejected out-of-range transfer leaves unrelated buffers intact. | Untested |
 | B05 | Secure Boot | Check policy state from Windows and trace the accepted boot chain. Record a separate firmware rejection control for an untrusted test image. | Untested |
-| B06 | TPM 2.0 | Record the guest-reported version and readiness and complete a non-destructive capability query. Keep identity material private. | Untested |
+| B06 | TPM 2.0 | Record the guest-reported version and readiness and complete a non-destructive capability query. Keep identity material private. | Untested in installed Windows. [WinPE detected the TPM but reported Code 10](#winpe-handoff). |
 | B07 | Installed boot | Remove deployment media, cold-boot the target disk and obtain fresh build, Arm64 and system-volume evidence from the installed OS. | Untested |
 | B08 | Desktop | In a signed-in session, use guest input to open and manipulate a window. Match changing content to model scanout across successive frames. | Untested |
 | B09 | Restart and shutdown | Request both from Windows. Verify a fresh boot after reset and a guest-initiated power-off without host intervention. | Untested |
@@ -36,11 +70,11 @@ quality or hardware support from emulation.
 
 | ID | Function | Required observation | Status |
 | --- | --- | --- | --- |
-| S01 | UFS | Match controller, configured logical units, sector sizes, GPT and volume to the [emulated UFS path](https://github.com/cyjin-yl/qemu-tb371fc/blob/094cd1b4cdd1a1a6856893e2b184d4af211f45b4/tb371fc/docs/ufs-sm8250.md). Read back a flushed scratch file after restart with matching digest. | Untested |
-| S02 | SDCC2 microSD | Detect card absence, insert a disposable card, verify file round-trip, safely eject and reinsert. Distinguish the card from UFS. | Untested |
+| S01 | UFS | Match controller, configured logical units, sector sizes, GPT and volume to the [emulated UFS path](https://github.com/cyjin-yl/qemu-tb371fc/blob/094cd1b4cdd1a1a6856893e2b184d4af211f45b4/tb371fc/docs/ufs-sm8250.md). Read back a flushed scratch file after restart with matching digest. | Untested in installed Windows. [WinPE saw six 4Kn LUNs](#winpe-handoff). |
+| S02 | SDCC2 microSD | Detect card absence, insert a disposable card, verify file round-trip, safely eject and reinsert. Distinguish the card from UFS. | Blocked. [SD boot](#winpe-handoff) uses firmware Block I/O. Windows still needs a host driver and device description. |
 | S03 | GENI I2C, SPI and UART | For each used controller, trace a guest request through its correct endpoint and interrupt. Report timeout handling and recovery per bus. | Untested |
 | S04 | TLMM GPIO and SPMI | Follow a GPIO edge and PMIC transaction through their respective interrupt routes to the expected Windows consumers. | Untested |
-| S05 | PCIe | Establish the board link, match endpoint resources and observe traffic and recovery through the bound driver. | Untested |
+| S05 | PCIe | Establish the board link, match endpoint resources and observe traffic and recovery through the bound driver. | Blocked by the [INTx assertion](#winpe-handoff) on the tested QEMU revision. |
 
 ## Display, graphics and acceleration
 
@@ -79,7 +113,7 @@ quality or hardware support from emulation.
 | C03 | USB 3 and PS5169 | Record negotiated SuperSpeed and verify a bulk transfer digest in both orientations. Log USB 2 fallback separately. | Untested |
 | C04 | USB device role | Expose a guest function to a modeled peer, exchange data and return to idle on disconnect. | Untested |
 | C05 | DisplayPort Alt Mode | Negotiate DP, read sink modes, extend the Windows desktop and verify distinct external frames and hot-unplug recovery. | Untested |
-| C06 | QCA6390 Wi-Fi | Scan and associate with an isolated modeled network, exchange traffic in both directions and reconnect after loss. | Blocked. Conditional PCIe publication needs a matching QEMU build. Windows enumeration, signed driver staging, MHI transfers, QMI and RF remain open. See [wifi/README.md](../wifi/README.md). |
+| C06 | QCA6390 Wi-Fi | Scan and associate with an isolated modeled network, exchange traffic in both directions and reconnect after loss. | Blocked. [Diagnostic PE enumeration](../wifi/README.md#winpe-enumeration) reached Code 28. Driver staging, transport and RF remain open. |
 | C07 | QCA6390 Bluetooth | Discover and pair a modeled peripheral through the UART transport, exercise a profile and reconnect. | Untested |
 
 ## Audio and imaging
