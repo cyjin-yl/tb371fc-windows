@@ -9,10 +9,14 @@ work=$(realpath "${1:?provide a fresh firmware workspace}")
 devices=$(realpath "${2:?provide the devices directory from dd94ad429986da3eb5599f4c9d450cc0d5d81d17}")
 lab=$(cd "$(dirname "$0")" && pwd)
 cd "$work/msm/Platform/Lenovo/sm8250/tb371fc-min/BootManagerLib"
+profile=TB371FC-XHC0
 case $(sha256sum Windows.c) in
     "c401ba749e61c93671b78ea8cf6cd24c4308cafe024cb3f400ba9fca71b103fd  Windows.c"|\
     "0e121a0e295d6678a1b3bded1424746e673bd7515ced09601e3d209748d888dc  Windows.c"|\
     "96c3502deea5160cc7c72036811ef9510feb675121662574dda4cf573f069f26  Windows.c") ;;
+    # The TPM/PCIe build after power/firmware.sh applies firmware.patch.
+    "3feba4ee63e36ccd93c599153a50fac9b6eaad4c8f41906fee966b7503a107f5  Windows.c")
+        profile+=+TBPOWER ;;
     *) echo "unrecognized Windows.c digest" >&2; exit 1 ;;
 esac
 echo '9ce119d656158fcd73638dcf60dfbd0a6dd7a785a8c440694b9304c300dc0b95  ../shim.S' | sha256sum -c -
@@ -29,6 +33,6 @@ od -An -v -tu1 Xhci.aml | awk '{for(i=1;i<=NF;i++) printf "%s,", $i; print ""}' 
 # Reserve a profile tag in the existing padding between the shim's literal
 # pool and its 4 KiB payload boundary. The launcher can reject a missing
 # USB machine option before the firmware would touch an unmapped PHY.
-sed -i '/^[[:space:]]*\.ltorg$/a\    .org 512\n    .ascii "TB371FC-XHC0"' ../shim.S
+sed -i '/^[[:space:]]*\.ltorg$/a\    .org 512\n    .ascii "'"$profile"'"' ../shim.S
 sed -i '/^EFI_STATUS InstallUfs/i #include "Xhci.c"' Windows.c
 sed -i '/^  Status = InstallSmbios (Smbios);/i\  Status = InstallLabXhci (Acpi);\n  if (EFI_ERROR (Status)) {\n    return Status;\n  }' Windows.c

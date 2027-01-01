@@ -164,11 +164,14 @@ def capture(args, report):
     if args.media.stat().st_size % (4096 if ufs else 512):
         raise ValueError('media size must be a whole number of sectors')
     # usb-profile.sh tags the first page of the pinned, uncompressed shim.
-    if not args.usb_hid:
+    if not args.usb_hid or not args.power:
         with args.firmware.open('rb') as firmware:
             firmware.seek(512)
             if firmware.read(12) == b'TB371FC-XHC0':
-                raise ValueError('XHC0 firmware requires --usb-hid')
+                if not args.usb_hid:
+                    raise ValueError('XHC0 firmware requires --usb-hid')
+                if firmware.read(8) == b'+TBPOWER' and not args.power:
+                    raise ValueError('XHC0 + TBPOWER firmware requires --power')
     machine = MACHINE
     # Enabling the USB clocks also makes the firmware probe SDCC2, even
     # when booting without an SD card. Map the host on every USB launch.

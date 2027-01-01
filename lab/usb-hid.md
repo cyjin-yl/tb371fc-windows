@@ -51,6 +51,16 @@ Use the [power profile](../power/TbPower.asl) and the UFS DXE stack in the
 same firmware. Keep the regular USB input profile separate unless the
 firmware also publishes XHC0. Enabling board options does not install AML.
 
+To include both TBPOWER and XHC0 in the same UFS build, use a fresh
+directory and the current checkout's `devices` sources. The combined shim
+requires both `--power` and `--usb-hid` in `lab/capture.py`.
+
+~~~sh
+bash power/firmware.sh firmware "$work" --ufs
+bash lab/usb-profile.sh "$work" devices
+bash lab/microsoft.sh "$work" "$archive"
+~~~
+
 With `--transport ufs` pin a read-only LUN 0 image. With
 `--transport synthetic-ufs` pin the initial writable lun0.raw from the
 six-disk builder and set PYTHONPATH to its checkout. In both cases keep
