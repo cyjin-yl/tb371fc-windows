@@ -18,6 +18,22 @@ results into narrower rows before claiming a pass. Record active model options
 and any fallback. Do not infer physical performance, charging safety, optical
 quality or hardware support from emulation.
 
+## Warm restart coverage for S02
+
+For the SDCC2 driver, repeat cold insertion, firmware → Windows and
+Windows → firmware warm restart with a disposable card. Record card
+detect, last successful command, bus mode, clock, CRC status and the
+digest of a flushed scratch file. During shutdown, drain outstanding
+writes before gating SDCLK and releasing bus power. Include the
+redriver enable (GPIO 75) and separate card and I/O supplies in the
+hardware description. Test the 1.8 V switch with SDR50 as well as any
+higher modes the driver advertises.
+
+The [TB371FC SR256 case](https://github.com/cyjin-yl/tb371fc-index/blob/4488e88/docs/pitfalls.md#missing-microsd-after-a-warm-restart)
+is a Linux reference for a card detected but lost during CMD49. Linux
+device-tree masks only affect consumers of that tree. S02 still needs
+an installed Windows driver and an independent file round-trip.
+
 ## WinPE handoff
 
 Deployment run `win599-29ada024` used Arm64 WinPE `10.0.26100.9457`, the
